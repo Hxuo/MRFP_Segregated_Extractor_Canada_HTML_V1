@@ -492,7 +492,11 @@ html[data-theme="dark"] #historyPage .history-actions .restore-saved:not(:disabl
 .seg-group summary .seg-small{font-weight:400;font-size:11px;color:var(--v4-muted,#577080);white-space:nowrap}
 .seg-group table{margin:0;min-width:470px}.seg-group th,.seg-group td{padding:8px 7px;font-size:12px}
 .seg-group .scroller{max-width:100%}.seg-missing{color:#8894a5;font-style:italic}.seg-page{font-size:10px;color:var(--v4-muted,#577)}
-.seg-pager{display:flex;justify-content:center;align-items:center;gap:16px;font-size:12px;margin:13px 0 18px}
+.seg-pager{display:flex;justify-content:flex-end;align-items:center;gap:8px;font-size:12px;margin:9px 0 12px;min-height:34px}
+.seg-pager #groupPageLabel{font-weight:700;min-width:40px;text-align:center;font-variant-numeric:tabular-nums;white-space:nowrap}
+.seg-pager button{display:inline-flex;align-items:center;justify-content:center;min-width:32px;height:32px;padding:2px 8px;font-size:22px;line-height:1;border:1px solid var(--v4-border,#dbe5ed);border-radius:7px;background:var(--v4-card,#fff);color:var(--v4-text,#123)}
+.seg-pager button:hover:not(:disabled){background:var(--v4-soft,#edf4fa)}
+.seg-pager button:disabled{opacity:.4;cursor:not-allowed}
 .seg-edit-fields{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:20px 0}
 .seg-edit-fields input{min-width:0;width:100%}
 .seg-batch-entry{display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border-bottom:1px solid var(--v4-border,#dae4ed);gap:12px;font-size:12px;overflow:hidden}
@@ -664,4 +668,15 @@ html[data-theme="dark"] .filtered-upload-error{background:#421f24;color:#ffb9bd;
 .seg-filter-unmatched th{background:var(--table-head,#eef4f9);font-weight:700}
 @media(max-width:560px){.filtered-upload-preview-heading{align-items:flex-start;flex-wrap:wrap}.filtered-upload-pager{margin-left:auto}}
 
-
+/* Grouped results: preserve the full document note, with an unobtrusive
+   85/15 status/pagination split above the first fund accordion. */
+.seg-status-pager-row{display:flex;align-items:flex-start;gap:12px;min-width:0;margin:9px 0 12px}
+.seg-status-pager-row #docNotes{flex:1 1 85%;min-width:0;padding:4px 0;line-height:1.5;overflow-wrap:anywhere}
+.seg-status-pager-row #resultPager{flex:0 0 15%;min-width:94px;display:flex;align-items:center;justify-content:flex-end;gap:3px;margin:0;min-height:26px;white-space:nowrap}
+.seg-status-pager-row #resultPager #groupPageLabel{min-width:30px;font-size:11px;font-weight:700;text-align:center;font-variant-numeric:tabular-nums}
+.seg-status-pager-row #resultPager button{width:25px;min-width:25px;height:25px;padding:0;border-radius:5px;font-size:16px;line-height:1}
+@media (max-width:600px){
+ .seg-status-pager-row{flex-wrap:wrap;row-gap:3px}
+ .seg-status-pager-row #docNotes{flex:1 1 100%}
+ .seg-status-pager-row #resultPager{flex:0 0 auto;min-width:94px;margin-left:auto}
+}
