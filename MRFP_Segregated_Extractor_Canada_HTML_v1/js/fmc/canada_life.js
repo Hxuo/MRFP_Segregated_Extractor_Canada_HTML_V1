@@ -1,9 +1,9 @@
-/* Canada Life Segregated Funds Fund Facts adapter.
-   The class matrix is formed from vertical series rows × horizontal guarantee-policy
-   columns. Page 1 is the primary source for MER, UOS, estimate status and PTR. The
-   page-2 Ongoing Expenses MER table is used only as a secondary cross-check. The
-   printed TER is Trading Expense Ratio and FER is Fund Expense Ratio; neither may
-   populate the system's Total TER. */
+/* Canada Life Fund Facts adapter: layout-classified Segregated Funds Policy,
+   Freedom Funds / Marketwatch, Generations and FAA/FIF. The policy matrix uses vertical
+   series × horizontal guarantee columns; the simpler layouts use validated
+   guarantee-option/level rows. Page 1 is the primary MER/PTR evidence source;
+   page 2 independently cross-checks MER. Printed TER means Trading Expense Ratio
+   and FER means Fund Expense Ratio; neither may populate Total TER. */
 registerFMC({
  key:'canada_life',
  name:'The Canada Life Assurance Company — Segregated Funds Fund Facts',
@@ -12,7 +12,10 @@ registerFMC({
    const text=UTIL.clean(page.text);
    return /The Canada Life Assurance Company/i.test(text)&&
     /FUND FACTS/i.test(text)&&
-    /Canada Life Segregated Funds Policy/i.test(text)&&
+    (/Canada Life Segregated Funds Policy/i.test(text)||
+     /Canada Life Freedom Funds and Marketwatch policies originally with London Life/i.test(text)||
+     /Canada Life Generations(?:\s*(?:TM|™|®)|\b)/i.test(text)||
+     /Flexible Accumulation Annuity and Flexible Income Fund investments originally with Great-West Life/i.test(text))&&
     /Quick facts/i.test(text)&&
     /Portfolio turnover rate/i.test(text);
   });
@@ -38,11 +41,51 @@ registerFMC({
     /FUND FACTS/i.test(text)&&/Canada Life Segregated Funds Policy/i.test(text)&&
     /Quick facts/i.test(text)&&/Portfolio turnover rate/i.test(text)&&!!parseDate(page);
   };
+  // This is a different Canada Life PRODUCT layout, not a different issuer.
+  // Keep an explicit family guard so unrelated London Life or marketing pages
+  // cannot be misclassified simply because they mention Canada Life.
+  const isFreedomCover=page=>{
+   const text=clean(page.text);
+   return /The Canada Life Assurance Company/i.test(text)&&
+    /FUND FACTS/i.test(text)&&
+    /Canada Life Freedom Funds and Marketwatch policies originally with London Life/i.test(text)&&
+    /Quick facts/i.test(text)&&/Portfolio turnover rate/i.test(text)&&!!parseDate(page);
+  };
+  const isGenerationsCover=page=>{
+   const text=clean(page.text);
+   return /The Canada Life Assurance Company/i.test(text)&&
+    /FUND FACTS/i.test(text)&&/Canada Life Generations(?:\s*(?:TM|™|®)|\b)/i.test(text)&&
+    /Quick facts/i.test(text)&&/Portfolio turnover rate/i.test(text)&&!!parseDate(page);
+  };
+  const isFAAFIFCover=page=>{
+   const text=clean(page.text);
+   return /The Canada Life Assurance Company/i.test(text)&&
+    /FUND FACTS/i.test(text)&&
+    /Flexible Accumulation Annuity and Flexible Income Fund investments originally with Great-West Life/i.test(text)&&
+    /Quick facts/i.test(text)&&/Portfolio turnover rate/i.test(text)&&!!parseDate(page);
+  };
+  // Classify a known issuer's table layout before parsing any financial cells.
+  // A supported issuer name alone is never enough to select a layout.
+  const coverLayout=page=>isCover(page)?'policy-matrix':
+   isFreedomCover(page)?'freedom':isGenerationsCover(page)?'generations':
+   isFAAFIFCover(page)?'faa-fif':null;
   const fundTitle=page=>{
-   const candidates=(page.items||[]).filter(item=>item.x<200&&item.y>710&&item.y<745&&
-    textOf(item)&&!/(?:FUND FACTS|Canada Life|Assurance Company|All information)/i.test(textOf(item)))
+   // Some Canada Life PDFs place a registered-trademark mark in its own
+   // text item, slightly above the fund name. It is not a second fund title.
+   const items=page.items||[];
+   const isMark=item=>/^[®™©℠]+$/.test(textOf(item));
+   // Booklet cover pages can contain tiny decorative sidebar text close to
+   // the real heading. Require title-sized PDF text, not just title position.
+   // This also keeps the existing Fidelity trademark-glyph handling intact.
+   const candidates=items.filter(item=>item.x<200&&item.y>710&&item.y<745&&
+    (item.h||0)>=10&&textOf(item)&&!isMark(item)&&
+    !/(?:FUND FACTS|Canada Life|Assurance Company|All information)/i.test(textOf(item)))
     .sort((a,b)=>b.y-a.y||a.x-b.x);
-   return candidates.length===1?textOf(candidates[0]):null;
+   if(candidates.length!==1)return null;
+   const title=candidates[0],right=title.x+(title.w||0);
+   const marks=items.filter(item=>isMark(item)&&item.x>=right-2&&item.x<=right+20&&Math.abs(item.y-title.y)<12);
+   // Preserve the source trademark, but never infer one if it is absent or ambiguous.
+   return textOf(title)+(marks.length===1?textOf(marks[0]):'');
   };
   const parseSeriesName=raw=>{
    const text=clean(raw).replace(/[¹²³]/g,'').replace(/\s+/g,' ');
@@ -214,13 +257,154 @@ registerFMC({
    return {rows,warning};
   };
 
-  const coverPages=index.filter(isCover);
-  if(!coverPages.length)throw Error('Canada Life: no supported Segregated Funds Fund Facts cover page found.');
+  // Single MER/NAV/UOS-column layouts share a geometry validator but retain
+  // issuer-family-specific row labels. No fund names or row counts are hardcoded.
+  const simpleHeader=layout=>layout==='generations'?/^Guarantee level$/i:/^Guarantee option$/i;
+  const isSimpleOptionLabel=(value,layout)=>layout==='generations'?
+   /^Generations(?:\s+(?:[IVX]+|[a-z][a-z0-9 -]{1,32}))?$/i.test(clean(value)):
+   layout==='faa-fif'?
+   /^All guarantee options\s*[-–—]\s*(?:Back-end load|No-load) units$/i.test(clean(value)):
+   /^(?:all options|(?:75|100)\s*\/\s*(?:75|100))$/i.test(clean(value));
+  const oneHeader=(items,pattern)=>{
+   const hits=items.filter(i=>pattern.test(textOf(i)));
+   return hits.length===1?hits[0]:null;
+  };
+  const alignedCell=(items,rowY,header,limit)=>{
+   const hits=items.filter(i=>Math.abs(i.y-rowY)<2.6&&numericOrDash(i.str)!==null&&Math.abs(cx(i)-cx(header))<limit);
+   return hits.length===1?hits[0]:null;
+  };
+  const findSimpleQuickMERTable=(page,layout)=>{
+   const items=page.items||[];
+   const optionHeader=oneHeader(items,simpleHeader(layout)),
+    merHeader=oneHeader(items,/^MER\s*\(%\)$/i),
+    navHeader=oneHeader(items,/^NAV\s*\(\$\)$/i),
+    uosHeader=oneHeader(items,/^UOS$/i);
+   if(!optionHeader||!merHeader||!navHeader||!uosHeader||
+    !(cx(optionHeader)<cx(merHeader)&&cx(merHeader)<cx(navHeader)&&cx(navHeader)<cx(uosHeader))||
+    [merHeader,navHeader,uosHeader].some(h=>Math.abs(h.y-optionHeader.y)>3))return null;
+   const labels=items.filter(i=>i.x>=optionHeader.x-4&&i.x<merHeader.x-35&&
+    i.y<optionHeader.y-4&&i.y>optionHeader.y-92&&isSimpleOptionLabel(i.str,layout));
+   if(!labels.length)return null;
+   const rows=[],seen=new Set();
+   for(const label of labels.sort((a,b)=>b.y-a.y)){
+    const name=textOf(label).replace(/\s*\/\s*/g,'/');
+    if(seen.has(name)){rows.push({className:name,warning:'duplicate guarantee-option label'});continue;}
+    seen.add(name);
+    const merCell=alignedCell(items,label.y,merHeader,20),
+     navCell=alignedCell(items,label.y,navHeader,20),
+     uosCell=alignedCell(items,label.y,uosHeader,22);
+    if(!merCell||!navCell||!uosCell){rows.push({className:name,warning:'MER/NAV/UOS cells could not be aligned to the same guarantee-option row'});continue;}
+    // The UOS column provides an independent geometry cross-check. It is NOT
+    // an estimate indicator unless a relevant PDF footnote expressly says so.
+    if(!/^\d{1,3}(?:,\d{3})*$/.test(textOf(uosCell))){rows.push({className:name,warning:'Units Outstanding cell is not an unambiguous integer'});continue;}
+    rows.push({className:name,label,merCell,navCell,uosCell});
+   }
+   return {page,rows,optionHeader,merHeader,navHeader,uosHeader};
+  };
+  const findSimpleOngoingMERTable=(pages,layout)=>{
+   for(const page of pages){
+    const text=clean(page.text),items=page.items||[];
+    if(!/2\.\s*Ongoing expenses/i.test(text)||
+      !/trading expense ratio\s*\(TER\)/i.test(text)||
+      !/fund expense ratio\s*\(FER\)/i.test(text))continue;
+    const merHeader=oneHeader(items,/^MER\s*\(%\)$/i),
+     tradingHeader=oneHeader(items,/^TER\s*\(%\)$/i),
+     ferHeader=oneHeader(items,/^FER\s*\(%\)$/i);
+    const optionHeaders=items.filter(i=>simpleHeader(layout).test(textOf(i))&&merHeader&&Math.abs(i.y-merHeader.y)<3);
+    const optionHeader=optionHeaders.length===1?optionHeaders[0]:null;
+    if(!optionHeader||!merHeader||!tradingHeader||!ferHeader||
+      !(cx(optionHeader)<cx(merHeader)&&cx(merHeader)<cx(tradingHeader)&&cx(tradingHeader)<cx(ferHeader))||
+      [merHeader,tradingHeader,ferHeader].some(h=>Math.abs(h.y-optionHeader.y)>3))continue;
+    const labels=items.filter(i=>i.x>=optionHeader.x-4&&i.x<merHeader.x-35&&
+      i.y<optionHeader.y-4&&i.y>optionHeader.y-92&&isSimpleOptionLabel(i.str,layout));
+    if(!labels.length)continue;
+    const rows=new Map();
+    for(const label of labels){
+     const name=textOf(label).replace(/\s*\/\s*/g,'/');
+     const cell=alignedCell(items,label.y,merHeader,22);
+     if(rows.has(name)||!cell){rows.set(name,null);continue;}
+     rows.set(name,{cell,label});
+    }
+    return {page,rows,merHeader,tradingHeader,ferHeader};
+   }
+   return null;
+  };
+  const extractSimpleFund=(cover,sectionPages,reportDate,name,fund,layout)=>{
+   const table=findSimpleQuickMERTable(cover,layout),secondary=findSimpleOngoingMERTable(sectionPages,layout);
+   if(!table){warnings.push(`${name}: ${layout} Quick Facts MER/guarantee table not validated.`);return;}
+   if(layout==='faa-fif'){
+    const expected=['All guarantee options - Back-end load units','All guarantee options - No-load units'];
+    if(table.rows.length!==2||expected.some(label=>!table.rows.some(r=>r.className===label&&!r.warning))){
+     warnings.push(`${name}: FAA/FIF requires exactly two unambiguous printed load-option rows; fund omitted.`);return;
+    }
+   }
+   fund.tablePages=[cover.page];
+   const ptr=parsePTR(cover);
+   if(ptr.warning)warnings.push(`${name}: ${ptr.warning}; PTR left blank.`);
+   let matched=0,mismatches=0;
+   for(const r of table.rows){
+    if(r.warning){warnings.push(`${name} / ${r.className}: ${r.warning}.`);continue;}
+    const raw=numericOrDash(r.merCell.str),MER=UTIL.readMetric(raw);
+    const other=secondary?.rows.get(r.className);
+    if(other?.cell){
+     matched++;
+     if(UTIL.readMetric(numericOrDash(other.cell.str))!==MER){
+      mismatches++;
+      warnings.push(`${name} / ${r.className}: page-2 MER cross-check disagrees with primary page-1 MER.`);
+     }
+    }
+    // FAA/FIF and Generations require matching page-2 MER evidence for each
+    // identical published option. No FER, Trading TER or management fees.
+    if((layout==='generations'||layout==='faa-fif')&&
+      (!other?.cell||UTIL.readMetric(numericOrDash(other.cell.str))!==MER)){
+     warnings.push(`${name} / ${r.className}: no agreeing secondary MER source; row omitted.`);
+     continue;
+    }
+    const estimated=layout==='faa-fif'&&Number(textOf(r.uosCell).replace(/,/g,''))===0&&
+     sectionPages.some(isEstimateNote);
+    const notePage=estimated?sectionPages.find(isEstimateNote):null;
+    const noteItem=notePage?findNoteItem(notePage):null;
+    if(layout==='faa-fif'&&Number(textOf(r.uosCell).replace(/,/g,''))===0&&!estimated){
+     warnings.push(`${name} / ${r.className}: zero UOS but no estimate footnote; status not asserted.`);
+    }
+    const merEvidence={page:cover.page,box:UTIL.box(r.merCell),sourceText:textOf(r.merCell),source:textOf(r.merCell),
+     isMissing:MER===null,kind:layout==='freedom'?'canada-life-freedom-funds-management-expense-ratio':
+      layout==='faa-fif'?'canada-life-faa-fif-management-expense-ratio':
+      'canada-life-generations-management-expense-ratio',headingText:'Management Expense Ratio (MER)',
+      ...(estimated?{estimated:true}:{})};
+    results.push({row_id:UTIL.key(name,r.className,reportDate),fund_name:name,class_name:r.className,
+     report_date:reportDate,year:Number(reportDate.slice(0,4)),MER,TER:null,PTR:ptr.value,
+     confidence:layout==='freedom'?'validated-freedom-funds-guarantee-option':
+      layout==='faa-fif'?'validated-faa-fif-load-option':'validated-generations-guarantee-row',
+     verified:false,document_type:'Fund Facts',metricStatus:estimated?{MER:'estimated'}:{},
+     ...(estimated?{metricStatusEvidence:{MER:{reason:'Zero Units Outstanding and printed estimate footnote.',
+      uos:{page:cover.page,box:UTIL.box(r.uosCell),sourceText:textOf(r.uosCell)},
+      footnote:{page:notePage.page,box:noteItem?UTIL.box(noteItem):null,
+       sourceText:noteItem?textOf(noteItem):'If there are zero units outstanding, the MER shown is an estimate.'}}}}:{}),
+     evidence:{MER:merEvidence,TER:null,PTR:ptr.evidence},source_page:cover.page,ptr_scope:'fund-level',
+     ...(layout==='generations'?{guarantee_level:r.className}:{guarantee_option:r.className}),
+     ...(layout==='faa-fif'?{product_family:'Flexible Accumulation Annuity and Flexible Income Fund investments originally with Great-West Life'}:{})});
+   }
+   fund.secondaryMERValidation={status:!secondary?'unavailable':mismatches?'mismatch':matched?'matched':'unavailable',
+    page:secondary?.page.page||null,matched,mismatches};
+   if(!secondary)warnings.push(`${name}: page-2 ongoing-expense MER cross-check not found.`);
+   else if(matched!==table.rows.filter(r=>!r.warning).length)warnings.push(`${name}: page-2 MER cross-check did not confirm every option row.`);
+  };
+  const coverPages=index.filter(page=>coverLayout(page));
+  if(!coverPages.length)throw Error('Canada Life: no supported Fund Facts cover page found.');
   for(let i=0;i<coverPages.length;i++){
    const cover=coverPages[i],next=coverPages[i+1],endPage=next?next.page-1:index[index.length-1].page;
    const name=fundTitle(cover),reportDate=parseDate(cover);
    if(!name||!reportDate){warnings.push(`PDF page ${cover.page}: fund title or Fund Facts as-of date could not be validated.`);continue;}
    const sectionPages=index.filter(page=>page.page>=cover.page&&page.page<=endPage);
+   const layout=coverLayout(cover);
+   if(layout==='freedom'||layout==='generations'||layout==='faa-fif'){
+    const fund={name,startPage:cover.page,endPage,tablePages:[],documentType:'Fund Facts',report_date:reportDate,
+     ...((layout==='generations'||layout==='faa-fif')?{layout}:{})};
+    funds.push(fund);
+    extractSimpleFund(cover,sectionPages,reportDate,name,fund,layout);
+    continue;
+   }
    const table=findCoverMERTable(cover);
    const secondaryTable=findOngoingExpensesMERTable(sectionPages);
    const fund={name,startPage:cover.page,endPage,tablePages:table?[table.page.page]:[],documentType:'Fund Facts',report_date:reportDate};
@@ -234,7 +418,6 @@ registerFMC({
    const notePage=sectionPages.find(isEstimateNote)||null;
    const noteItem=notePage?findNoteItem(notePage):null;
    const hasEstimateNote=!!notePage;
-   if(!hasEstimateNote)warnings.push(`${name}: zero-UOS MER estimate footnote not found; no MER values will be marked estimated.`);
    const ptr=parsePTR(cover);
    if(ptr.warning)warnings.push(`${name}: ${ptr.warning}; PTR left blank.`);
    for(const seriesRow of table.rows){
@@ -264,7 +447,7 @@ registerFMC({
    if(!uos.rows.size)warnings.push(`${name}: no validated UOS series rows; MER estimate flags were not applied.`);
   }
   if(!funds.length)throw Error('Canada Life: Fund Facts documents were detected, but no fund title/date could be validated.');
-  if(!results.length)throw Error('Canada Life: no series/guarantee MER records could be extracted from a validated Quick Facts matrix.');
+  if(!results.length)throw Error('Canada Life: no MER records could be extracted from a validated Fund Facts table.');
   const dates=funds.map(f=>f.report_date).sort();
   const report_date=dates[dates.length-1];
   return {issuer:'The Canada Life Assurance Company',document_type:'Fund Facts',report_date,
