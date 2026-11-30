@@ -197,7 +197,7 @@ function renderGroups(){
  const doc=st.active,root=$('result');root.replaceChildren();
  $('exportSelected').disabled=!doc||st.filter==='all';$('exportDocument').disabled=!doc;
  if(!doc){$('overview').classList.remove('hidden');if(!st.queuePreviewFile)$('overview').innerHTML=EMPTY_OVERVIEW;$('docNotes').textContent='';$('resultPager').classList.add('hidden');return;}
- const list=groupRows(),size=8,pages=Math.max(1,Math.ceil(list.length/size));st.page=Math.min(Math.max(0,st.page),pages-1);
+ const list=groupRows(),size=10,pages=Math.max(1,Math.ceil(list.length/size));st.page=Math.min(Math.max(0,st.page),pages-1);
  const chunk=list.slice(st.page*size,(st.page+1)*size);
  for(const f of chunk){const section=document.createElement('details');section.className='seg-group';section.open=st.filter!=='all'||list.length<5;
   const summary=document.createElement('summary');summary.innerHTML=`<button type="button" class="seg-fund-name" data-fund-index="${f.idx}" title="Select this fund and open its source in the PDF viewer">${esc(f.name)}</button><span class="seg-small">${f.rows.length} classes · PDF pp. ${f.startPage}–${f.endPage}</span>`;
@@ -209,7 +209,7 @@ function renderGroups(){
   }table.appendChild(body);wrap.appendChild(table);section.append(summary,wrap);root.appendChild(section);
  }
  if(!chunk.length)root.innerHTML='<div class="empty">No matching funds or classes.</div>';
- $('resultPager').classList.toggle('hidden',pages<2);$('groupPageLabel').textContent=`Funds page ${st.page+1} / ${pages} · ${list.length} matching funds`;
+ $('resultPager').classList.toggle('hidden',pages<2);$('groupPageLabel').textContent=`${st.page+1}/${pages}`;
  $('prevGroup').disabled=st.page<=0;$('nextGroup').disabled=st.page>=pages-1;
 }
 function applyNeededFilter(){
