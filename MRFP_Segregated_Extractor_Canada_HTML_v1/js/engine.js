@@ -189,6 +189,79 @@ registerFMC({
 });
 
 /* js/fmc/empire_life.js */
+/* Additional Empire Life product-family layout: Canoe EL Protection Portfolios.
+   Keep its title, fund classes, and table geometry independent of the
+   existing Empire Life Guaranteed Investment Funds layout. */
+function empireCanoeCover(page){
+ const clean=UTIL.clean,text=clean(page.text);
+ return /\bFund Facts\b/i.test(text)&&/The Empire Life Insurance Company/i.test(text)&&
+  /Canoe EL Protection Portfolios/i.test(text)&&/\bQuick Facts\b/i.test(text)&&
+  /Fund Portfolio Turnover Rate/i.test(text)&&
+  (page.items||[]).some(i=>/^Canoe EL .+ Protection Portfolio$/i.test(clean(i.str))&&i.x>200&&i.y>700&&i.y<745)&&
+  (page.items||[]).some(i=>/^(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},?\s+20\d{2}$/i.test(clean(i.str))&&i.x>350&&i.y>675&&i.y<710);
+}
+function extractEmpireCanoe(index){
+ const clean=UTIL.clean,txt=i=>clean(i?.str),center=i=>i.x+(i.w||0)/2;
+ const warnings=[],funds=[],results=[];
+ const months={january:'01',february:'02',march:'03',april:'04',may:'05',june:'06',july:'07',august:'08',september:'09',october:'10',november:'11',december:'12'};
+ const metric=s=>{const t=clean(s).replace(/[†‡*]+$/,'');return UTIL.isNumber(t)||/^(?:[-–—−]|n\/a|na|not available)$/i.test(t)?t:null;};
+ const covers=index.filter(empireCanoeCover);
+ for(let n=0;n<covers.length;n++){
+  const cover=covers[n],end=covers[n+1]?covers[n+1].page-1:index[index.length-1].page;
+  const nameItems=(cover.items||[]).filter(i=>/^Canoe EL .+ Protection Portfolio$/i.test(txt(i))&&i.x>200&&i.y>700&&i.y<745);
+  const dateItems=(cover.items||[]).filter(i=>/^(January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},?\s+20\d{2}$/i.test(txt(i))&&i.x>350&&i.y>675&&i.y<710);
+  if(nameItems.length!==1||dateItems.length!==1){warnings.push(`PDF page ${cover.page}: Canoe title or reporting date ambiguous.`);continue;}
+  const name=txt(nameItems[0]),dm=txt(dateItems[0]).match(/^(\w+)\s+(\d{1,2}),?\s+(20\d{2})$/i);
+  const reportDate=`${dm[3]}-${months[dm[1].toLowerCase()]}-${String(Number(dm[2])).padStart(2,'0')}`;
+  const section=index.filter(p=>p.page>=cover.page&&p.page<=end);
+  const expense=section.find(p=>/2\.\s*Ongoing Fund Expenses/i.test(clean(p.text))&&
+   /trading expense ratio\s*\(TER\)/i.test(clean(p.text))&&
+   /fund expense ratio\s*\(FER\)/i.test(clean(p.text))&&
+   (p.items||[]).some(i=>/^MER\s*\(%\)$/i.test(txt(i))));
+  const fund={name,startPage:cover.page,endPage:end,tablePages:expense?[expense.page]:[],documentType:'Fund Facts',report_date:reportDate};funds.push(fund);
+  if(!expense){warnings.push(`${name}: Canoe Ongoing Fund Expenses table / Trading TER definition not validated.`);continue;}
+  const headers={};for(const [key,re] of Object.entries({class:/^Fund Class$/i,MER:/^MER\s*\(%\)$/i,trading:/^TER\s*\(%\)$/i,FER:/^FER\s*\(%\)$/i})){
+   headers[key]=(expense.items||[]).filter(i=>re.test(txt(i)));
+  }
+  if(Object.values(headers).some(a=>a.length!==1)||
+   ![headers.class[0],headers.MER[0],headers.trading[0],headers.FER[0]].every((h,i,a)=>i===0||center(h)>center(a[i-1]))||
+   Object.values(headers).some(a=>Math.abs(a[0].y-headers.MER[0].y)>2.5)){
+   warnings.push(`${name}: expense table header geometry ambiguous.`);continue;
+  }
+  const cmer=center(headers.MER[0]),cclass=center(headers.class[0]),ctrading=center(headers.trading[0]);
+  const left=(cclass+cmer)/2,right=(cmer+ctrading)/2;
+  const trailer=(expense.items||[]).filter(i=>/^3\.\s*Trailer Commissions$/i.test(txt(i))).sort((a,b)=>b.y-a.y)[0];
+  const labels=(expense.items||[]).filter(i=>/^Protection Portfolios\s+\d{2,3}\s*\/\s*\d{2,3}$/i.test(txt(i))&&
+   center(i)<left&&i.y<headers.MER[0].y-3&&i.y>(trailer?.y??headers.MER[0].y-170)+2).sort((a,b)=>b.y-a.y);
+  if(!labels.length)warnings.push(`${name}: no validated Protection Portfolios class rows.`);
+  const ptrLabels=(cover.items||[]).filter(i=>/^Fund Portfolio Turnover Rate$/i.test(txt(i)));
+  let ptr=null,ptrEvidence=null;
+  if(ptrLabels.length===1){
+   const label=ptrLabels[0],cells=(cover.items||[]).filter(i=>Math.abs(i.y-label.y)<2.5&&i.x>=label.x+label.w-1&&metric(i.str)!==null);
+   if(cells.length===1){const cell=cells[0];ptr=UTIL.readMetric(metric(cell.str));ptrEvidence={page:cover.page,box:UTIL.box(cell),sourceText:txt(cell),source:txt(cell),isMissing:ptr===null,kind:'empire-life-canoe-fund-portfolio-turnover',scope:'fund-level'};}
+   else warnings.push(`${name}: Portfolio Turnover value could not be uniquely aligned.`);
+  }else warnings.push(`${name}: Portfolio Turnover label could not be uniquely identified.`);
+  const seen=new Set();
+  for(const label of labels){
+   const cls=txt(label).replace(/\s*\/\s*/g,'/');
+   if(seen.has(cls)){warnings.push(`${name}: duplicate ${cls} class row.`);continue;}seen.add(cls);
+   const cells=(expense.items||[]).filter(i=>Math.abs(i.y-label.y)<2.4&&center(i)>left&&center(i)<right&&metric(i.str)!==null);
+   const cell=cells.length===1?cells[0]:null;
+   if(!cell)warnings.push(`${name} / ${cls}: MER source cell missing or ambiguous.`);
+   const MER=cell?UTIL.readMetric(metric(cell.str)):null;
+   const evidence=cell?{page:expense.page,box:UTIL.box(cell),sourceText:txt(cell),source:txt(cell),isMissing:MER===null,
+    kind:'empire-life-canoe-management-expense-ratio',headingText:'Management Expense Ratio (MER)'}:null;
+   results.push({row_id:UTIL.key(name,cls,reportDate),fund_name:name,class_name:cls,report_date:reportDate,year:Number(reportDate.slice(0,4)),
+    MER,TER:null,PTR:ptr,confidence:'validated-canoe-fund-class-expense-table',verified:false,document_type:'Fund Facts',
+    metricStatus:{MER:'not estimated'},evidence:{MER:evidence,TER:null,PTR:ptrEvidence},source_page:expense.page,ptr_scope:'fund-level'});
+  }
+ }
+ if(!funds.length)throw Error('Empire Life Canoe: no valid Fund Facts cover pages.');
+ if(!results.length)throw Error('Empire Life Canoe: no validated MER/class rows.');
+ const report_date=funds.map(f=>f.report_date).sort().at(-1);
+ return {issuer:'The Empire Life Insurance Company',document_type:'Fund Facts',report_date,year:Number(report_date.slice(0,4)),funds,results,warnings};
+}
+
 /* Empire Life Fund Facts adapter.
    Reads each Fund Facts cover/Quick Facts section for fund identity, as-of date,
    and fund-level portfolio turnover; reads the Ongoing Fund Expenses table for
@@ -200,6 +273,7 @@ registerFMC({
  key:'empire_life',
  name:'The Empire Life Insurance Company — Guaranteed Investment Funds',
  detect(index){
+  if(index.some(empireCanoeCover))return true;
   return index.some(page=>{
    const text=UTIL.clean(page.text);
    return /Fund Facts/i.test(text)&&
@@ -209,6 +283,14 @@ registerFMC({
   });
  },
  extract(index){
+  if(index.some(empireCanoeCover)){
+   // A single document containing both known Empire Life product layouts must
+   // not silently discard the other family's fund groups.
+   if(index.some(page=>/Empire Life Guaranteed Investment Funds/i.test(UTIL.clean(page.text))&&
+      /\bQuick Facts\b/i.test(UTIL.clean(page.text))))
+    throw Error('Empire Life: mixed Guaranteed Investment Funds and Canoe EL layouts in one PDF require separate uploads.');
+   return extractEmpireCanoe(index);
+  }
   const warnings=[],funds=[],results=[];
   const monthMap={january:'01',february:'02',march:'03',april:'04',may:'05',june:'06',july:'07',august:'08',september:'09',october:'10',november:'11',december:'12'};
   const clean=UTIL.clean;
@@ -359,12 +441,12 @@ registerFMC({
 });
 
 /* js/fmc/canada_life.js */
-/* Canada Life Segregated Funds Fund Facts adapter.
-   The class matrix is formed from vertical series rows × horizontal guarantee-policy
-   columns. Page 1 is the primary source for MER, UOS, estimate status and PTR. The
-   page-2 Ongoing Expenses MER table is used only as a secondary cross-check. The
-   printed TER is Trading Expense Ratio and FER is Fund Expense Ratio; neither may
-   populate the system's Total TER. */
+/* Canada Life Fund Facts adapter: layout-classified Segregated Funds Policy,
+   Freedom Funds / Marketwatch, Generations and FAA/FIF. The policy matrix uses vertical
+   series × horizontal guarantee columns; the simpler layouts use validated
+   guarantee-option/level rows. Page 1 is the primary MER/PTR evidence source;
+   page 2 independently cross-checks MER. Printed TER means Trading Expense Ratio
+   and FER means Fund Expense Ratio; neither may populate Total TER. */
 registerFMC({
  key:'canada_life',
  name:'The Canada Life Assurance Company — Segregated Funds Fund Facts',
@@ -373,7 +455,10 @@ registerFMC({
    const text=UTIL.clean(page.text);
    return /The Canada Life Assurance Company/i.test(text)&&
     /FUND FACTS/i.test(text)&&
-    /Canada Life Segregated Funds Policy/i.test(text)&&
+    (/Canada Life Segregated Funds Policy/i.test(text)||
+     /Canada Life Freedom Funds and Marketwatch policies originally with London Life/i.test(text)||
+     /Canada Life Generations(?:\s*(?:TM|™|®)|\b)/i.test(text)||
+     /Flexible Accumulation Annuity and Flexible Income Fund investments originally with Great-West Life/i.test(text))&&
     /Quick facts/i.test(text)&&
     /Portfolio turnover rate/i.test(text);
   });
@@ -399,11 +484,51 @@ registerFMC({
     /FUND FACTS/i.test(text)&&/Canada Life Segregated Funds Policy/i.test(text)&&
     /Quick facts/i.test(text)&&/Portfolio turnover rate/i.test(text)&&!!parseDate(page);
   };
+  // This is a different Canada Life PRODUCT layout, not a different issuer.
+  // Keep an explicit family guard so unrelated London Life or marketing pages
+  // cannot be misclassified simply because they mention Canada Life.
+  const isFreedomCover=page=>{
+   const text=clean(page.text);
+   return /The Canada Life Assurance Company/i.test(text)&&
+    /FUND FACTS/i.test(text)&&
+    /Canada Life Freedom Funds and Marketwatch policies originally with London Life/i.test(text)&&
+    /Quick facts/i.test(text)&&/Portfolio turnover rate/i.test(text)&&!!parseDate(page);
+  };
+  const isGenerationsCover=page=>{
+   const text=clean(page.text);
+   return /The Canada Life Assurance Company/i.test(text)&&
+    /FUND FACTS/i.test(text)&&/Canada Life Generations(?:\s*(?:TM|™|®)|\b)/i.test(text)&&
+    /Quick facts/i.test(text)&&/Portfolio turnover rate/i.test(text)&&!!parseDate(page);
+  };
+  const isFAAFIFCover=page=>{
+   const text=clean(page.text);
+   return /The Canada Life Assurance Company/i.test(text)&&
+    /FUND FACTS/i.test(text)&&
+    /Flexible Accumulation Annuity and Flexible Income Fund investments originally with Great-West Life/i.test(text)&&
+    /Quick facts/i.test(text)&&/Portfolio turnover rate/i.test(text)&&!!parseDate(page);
+  };
+  // Classify a known issuer's table layout before parsing any financial cells.
+  // A supported issuer name alone is never enough to select a layout.
+  const coverLayout=page=>isCover(page)?'policy-matrix':
+   isFreedomCover(page)?'freedom':isGenerationsCover(page)?'generations':
+   isFAAFIFCover(page)?'faa-fif':null;
   const fundTitle=page=>{
-   const candidates=(page.items||[]).filter(item=>item.x<200&&item.y>710&&item.y<745&&
-    textOf(item)&&!/(?:FUND FACTS|Canada Life|Assurance Company|All information)/i.test(textOf(item)))
+   // Some Canada Life PDFs place a registered-trademark mark in its own
+   // text item, slightly above the fund name. It is not a second fund title.
+   const items=page.items||[];
+   const isMark=item=>/^[®™©℠]+$/.test(textOf(item));
+   // Booklet cover pages can contain tiny decorative sidebar text close to
+   // the real heading. Require title-sized PDF text, not just title position.
+   // This also keeps the existing Fidelity trademark-glyph handling intact.
+   const candidates=items.filter(item=>item.x<200&&item.y>710&&item.y<745&&
+    (item.h||0)>=10&&textOf(item)&&!isMark(item)&&
+    !/(?:FUND FACTS|Canada Life|Assurance Company|All information)/i.test(textOf(item)))
     .sort((a,b)=>b.y-a.y||a.x-b.x);
-   return candidates.length===1?textOf(candidates[0]):null;
+   if(candidates.length!==1)return null;
+   const title=candidates[0],right=title.x+(title.w||0);
+   const marks=items.filter(item=>isMark(item)&&item.x>=right-2&&item.x<=right+20&&Math.abs(item.y-title.y)<12);
+   // Preserve the source trademark, but never infer one if it is absent or ambiguous.
+   return textOf(title)+(marks.length===1?textOf(marks[0]):'');
   };
   const parseSeriesName=raw=>{
    const text=clean(raw).replace(/[¹²³]/g,'').replace(/\s+/g,' ');
@@ -575,13 +700,154 @@ registerFMC({
    return {rows,warning};
   };
 
-  const coverPages=index.filter(isCover);
-  if(!coverPages.length)throw Error('Canada Life: no supported Segregated Funds Fund Facts cover page found.');
+  // Single MER/NAV/UOS-column layouts share a geometry validator but retain
+  // issuer-family-specific row labels. No fund names or row counts are hardcoded.
+  const simpleHeader=layout=>layout==='generations'?/^Guarantee level$/i:/^Guarantee option$/i;
+  const isSimpleOptionLabel=(value,layout)=>layout==='generations'?
+   /^Generations(?:\s+(?:[IVX]+|[a-z][a-z0-9 -]{1,32}))?$/i.test(clean(value)):
+   layout==='faa-fif'?
+   /^All guarantee options\s*[-–—]\s*(?:Back-end load|No-load) units$/i.test(clean(value)):
+   /^(?:all options|(?:75|100)\s*\/\s*(?:75|100))$/i.test(clean(value));
+  const oneHeader=(items,pattern)=>{
+   const hits=items.filter(i=>pattern.test(textOf(i)));
+   return hits.length===1?hits[0]:null;
+  };
+  const alignedCell=(items,rowY,header,limit)=>{
+   const hits=items.filter(i=>Math.abs(i.y-rowY)<2.6&&numericOrDash(i.str)!==null&&Math.abs(cx(i)-cx(header))<limit);
+   return hits.length===1?hits[0]:null;
+  };
+  const findSimpleQuickMERTable=(page,layout)=>{
+   const items=page.items||[];
+   const optionHeader=oneHeader(items,simpleHeader(layout)),
+    merHeader=oneHeader(items,/^MER\s*\(%\)$/i),
+    navHeader=oneHeader(items,/^NAV\s*\(\$\)$/i),
+    uosHeader=oneHeader(items,/^UOS$/i);
+   if(!optionHeader||!merHeader||!navHeader||!uosHeader||
+    !(cx(optionHeader)<cx(merHeader)&&cx(merHeader)<cx(navHeader)&&cx(navHeader)<cx(uosHeader))||
+    [merHeader,navHeader,uosHeader].some(h=>Math.abs(h.y-optionHeader.y)>3))return null;
+   const labels=items.filter(i=>i.x>=optionHeader.x-4&&i.x<merHeader.x-35&&
+    i.y<optionHeader.y-4&&i.y>optionHeader.y-92&&isSimpleOptionLabel(i.str,layout));
+   if(!labels.length)return null;
+   const rows=[],seen=new Set();
+   for(const label of labels.sort((a,b)=>b.y-a.y)){
+    const name=textOf(label).replace(/\s*\/\s*/g,'/');
+    if(seen.has(name)){rows.push({className:name,warning:'duplicate guarantee-option label'});continue;}
+    seen.add(name);
+    const merCell=alignedCell(items,label.y,merHeader,20),
+     navCell=alignedCell(items,label.y,navHeader,20),
+     uosCell=alignedCell(items,label.y,uosHeader,22);
+    if(!merCell||!navCell||!uosCell){rows.push({className:name,warning:'MER/NAV/UOS cells could not be aligned to the same guarantee-option row'});continue;}
+    // The UOS column provides an independent geometry cross-check. It is NOT
+    // an estimate indicator unless a relevant PDF footnote expressly says so.
+    if(!/^\d{1,3}(?:,\d{3})*$/.test(textOf(uosCell))){rows.push({className:name,warning:'Units Outstanding cell is not an unambiguous integer'});continue;}
+    rows.push({className:name,label,merCell,navCell,uosCell});
+   }
+   return {page,rows,optionHeader,merHeader,navHeader,uosHeader};
+  };
+  const findSimpleOngoingMERTable=(pages,layout)=>{
+   for(const page of pages){
+    const text=clean(page.text),items=page.items||[];
+    if(!/2\.\s*Ongoing expenses/i.test(text)||
+      !/trading expense ratio\s*\(TER\)/i.test(text)||
+      !/fund expense ratio\s*\(FER\)/i.test(text))continue;
+    const merHeader=oneHeader(items,/^MER\s*\(%\)$/i),
+     tradingHeader=oneHeader(items,/^TER\s*\(%\)$/i),
+     ferHeader=oneHeader(items,/^FER\s*\(%\)$/i);
+    const optionHeaders=items.filter(i=>simpleHeader(layout).test(textOf(i))&&merHeader&&Math.abs(i.y-merHeader.y)<3);
+    const optionHeader=optionHeaders.length===1?optionHeaders[0]:null;
+    if(!optionHeader||!merHeader||!tradingHeader||!ferHeader||
+      !(cx(optionHeader)<cx(merHeader)&&cx(merHeader)<cx(tradingHeader)&&cx(tradingHeader)<cx(ferHeader))||
+      [merHeader,tradingHeader,ferHeader].some(h=>Math.abs(h.y-optionHeader.y)>3))continue;
+    const labels=items.filter(i=>i.x>=optionHeader.x-4&&i.x<merHeader.x-35&&
+      i.y<optionHeader.y-4&&i.y>optionHeader.y-92&&isSimpleOptionLabel(i.str,layout));
+    if(!labels.length)continue;
+    const rows=new Map();
+    for(const label of labels){
+     const name=textOf(label).replace(/\s*\/\s*/g,'/');
+     const cell=alignedCell(items,label.y,merHeader,22);
+     if(rows.has(name)||!cell){rows.set(name,null);continue;}
+     rows.set(name,{cell,label});
+    }
+    return {page,rows,merHeader,tradingHeader,ferHeader};
+   }
+   return null;
+  };
+  const extractSimpleFund=(cover,sectionPages,reportDate,name,fund,layout)=>{
+   const table=findSimpleQuickMERTable(cover,layout),secondary=findSimpleOngoingMERTable(sectionPages,layout);
+   if(!table){warnings.push(`${name}: ${layout} Quick Facts MER/guarantee table not validated.`);return;}
+   if(layout==='faa-fif'){
+    const expected=['All guarantee options - Back-end load units','All guarantee options - No-load units'];
+    if(table.rows.length!==2||expected.some(label=>!table.rows.some(r=>r.className===label&&!r.warning))){
+     warnings.push(`${name}: FAA/FIF requires exactly two unambiguous printed load-option rows; fund omitted.`);return;
+    }
+   }
+   fund.tablePages=[cover.page];
+   const ptr=parsePTR(cover);
+   if(ptr.warning)warnings.push(`${name}: ${ptr.warning}; PTR left blank.`);
+   let matched=0,mismatches=0;
+   for(const r of table.rows){
+    if(r.warning){warnings.push(`${name} / ${r.className}: ${r.warning}.`);continue;}
+    const raw=numericOrDash(r.merCell.str),MER=UTIL.readMetric(raw);
+    const other=secondary?.rows.get(r.className);
+    if(other?.cell){
+     matched++;
+     if(UTIL.readMetric(numericOrDash(other.cell.str))!==MER){
+      mismatches++;
+      warnings.push(`${name} / ${r.className}: page-2 MER cross-check disagrees with primary page-1 MER.`);
+     }
+    }
+    // FAA/FIF and Generations require matching page-2 MER evidence for each
+    // identical published option. No FER, Trading TER or management fees.
+    if((layout==='generations'||layout==='faa-fif')&&
+      (!other?.cell||UTIL.readMetric(numericOrDash(other.cell.str))!==MER)){
+     warnings.push(`${name} / ${r.className}: no agreeing secondary MER source; row omitted.`);
+     continue;
+    }
+    const estimated=layout==='faa-fif'&&Number(textOf(r.uosCell).replace(/,/g,''))===0&&
+     sectionPages.some(isEstimateNote);
+    const notePage=estimated?sectionPages.find(isEstimateNote):null;
+    const noteItem=notePage?findNoteItem(notePage):null;
+    if(layout==='faa-fif'&&Number(textOf(r.uosCell).replace(/,/g,''))===0&&!estimated){
+     warnings.push(`${name} / ${r.className}: zero UOS but no estimate footnote; status not asserted.`);
+    }
+    const merEvidence={page:cover.page,box:UTIL.box(r.merCell),sourceText:textOf(r.merCell),source:textOf(r.merCell),
+     isMissing:MER===null,kind:layout==='freedom'?'canada-life-freedom-funds-management-expense-ratio':
+      layout==='faa-fif'?'canada-life-faa-fif-management-expense-ratio':
+      'canada-life-generations-management-expense-ratio',headingText:'Management Expense Ratio (MER)',
+      ...(estimated?{estimated:true}:{})};
+    results.push({row_id:UTIL.key(name,r.className,reportDate),fund_name:name,class_name:r.className,
+     report_date:reportDate,year:Number(reportDate.slice(0,4)),MER,TER:null,PTR:ptr.value,
+     confidence:layout==='freedom'?'validated-freedom-funds-guarantee-option':
+      layout==='faa-fif'?'validated-faa-fif-load-option':'validated-generations-guarantee-row',
+     verified:false,document_type:'Fund Facts',metricStatus:estimated?{MER:'estimated'}:{},
+     ...(estimated?{metricStatusEvidence:{MER:{reason:'Zero Units Outstanding and printed estimate footnote.',
+      uos:{page:cover.page,box:UTIL.box(r.uosCell),sourceText:textOf(r.uosCell)},
+      footnote:{page:notePage.page,box:noteItem?UTIL.box(noteItem):null,
+       sourceText:noteItem?textOf(noteItem):'If there are zero units outstanding, the MER shown is an estimate.'}}}}:{}),
+     evidence:{MER:merEvidence,TER:null,PTR:ptr.evidence},source_page:cover.page,ptr_scope:'fund-level',
+     ...(layout==='generations'?{guarantee_level:r.className}:{guarantee_option:r.className}),
+     ...(layout==='faa-fif'?{product_family:'Flexible Accumulation Annuity and Flexible Income Fund investments originally with Great-West Life'}:{})});
+   }
+   fund.secondaryMERValidation={status:!secondary?'unavailable':mismatches?'mismatch':matched?'matched':'unavailable',
+    page:secondary?.page.page||null,matched,mismatches};
+   if(!secondary)warnings.push(`${name}: page-2 ongoing-expense MER cross-check not found.`);
+   else if(matched!==table.rows.filter(r=>!r.warning).length)warnings.push(`${name}: page-2 MER cross-check did not confirm every option row.`);
+  };
+  const coverPages=index.filter(page=>coverLayout(page));
+  if(!coverPages.length)throw Error('Canada Life: no supported Fund Facts cover page found.');
   for(let i=0;i<coverPages.length;i++){
    const cover=coverPages[i],next=coverPages[i+1],endPage=next?next.page-1:index[index.length-1].page;
    const name=fundTitle(cover),reportDate=parseDate(cover);
    if(!name||!reportDate){warnings.push(`PDF page ${cover.page}: fund title or Fund Facts as-of date could not be validated.`);continue;}
    const sectionPages=index.filter(page=>page.page>=cover.page&&page.page<=endPage);
+   const layout=coverLayout(cover);
+   if(layout==='freedom'||layout==='generations'||layout==='faa-fif'){
+    const fund={name,startPage:cover.page,endPage,tablePages:[],documentType:'Fund Facts',report_date:reportDate,
+     ...((layout==='generations'||layout==='faa-fif')?{layout}:{})};
+    funds.push(fund);
+    extractSimpleFund(cover,sectionPages,reportDate,name,fund,layout);
+    continue;
+   }
    const table=findCoverMERTable(cover);
    const secondaryTable=findOngoingExpensesMERTable(sectionPages);
    const fund={name,startPage:cover.page,endPage,tablePages:table?[table.page.page]:[],documentType:'Fund Facts',report_date:reportDate};
@@ -595,7 +861,6 @@ registerFMC({
    const notePage=sectionPages.find(isEstimateNote)||null;
    const noteItem=notePage?findNoteItem(notePage):null;
    const hasEstimateNote=!!notePage;
-   if(!hasEstimateNote)warnings.push(`${name}: zero-UOS MER estimate footnote not found; no MER values will be marked estimated.`);
    const ptr=parsePTR(cover);
    if(ptr.warning)warnings.push(`${name}: ${ptr.warning}; PTR left blank.`);
    for(const seriesRow of table.rows){
@@ -625,7 +890,7 @@ registerFMC({
    if(!uos.rows.size)warnings.push(`${name}: no validated UOS series rows; MER estimate flags were not applied.`);
   }
   if(!funds.length)throw Error('Canada Life: Fund Facts documents were detected, but no fund title/date could be validated.');
-  if(!results.length)throw Error('Canada Life: no series/guarantee MER records could be extracted from a validated Quick Facts matrix.');
+  if(!results.length)throw Error('Canada Life: no MER records could be extracted from a validated Fund Facts table.');
   const dates=funds.map(f=>f.report_date).sort();
   const report_date=dates[dates.length-1];
   return {issuer:'The Canada Life Assurance Company',document_type:'Fund Facts',report_date,
@@ -980,6 +1245,424 @@ registerFMC({
   if(!results.length)throw Error('ivari: no verified guarantee-option rows in source documents.');
   return {issuer:'ivari',document_type:'Fund Facts',
    report_date:results.map(r=>r.report_date).sort().at(-1),
+   year:Number(results[0].report_date.slice(0,4)),funds,results,warnings};
+ }
+});
+
+/* js/fmc/sun_life.js */
+/* Sun Life Assurance Company of Canada — SunWise and Clarica Fund Facts.
+   Product-specific branches: SunWise Elite Segregated Funds (Class A/B/C),
+   SunWise I Segregated Funds (Basic/Full),
+   SunWise Essential Series (Investment/Estate/Income), and
+   SunWise Essential Series 2 (Investment/Estate/Income SL Only), and
+   SunWise II (Full/Combined/Basic, with and without 2001 qualifier).
+   Clarica Portfolio and Clarica MVP have distinct validated sales-option / fund-version tables.
+   Quick Facts shows FER, NEVER MER (or FER range in Essential 2).
+   The MER source is the separate
+   Ongoing fund expenses table; printed TER there means TRADING expense ratio,
+   never Total Expense Ratio. Preserve the insurer, not the underlying manager. */
+registerFMC({
+ key:'sun_life',name:'Sun Life Assurance Company of Canada',
+ detect(index){
+  const text=index.map(p=>p.text||'').join(' ');
+  return /Sun Life Assurance Company of Canada/i.test(text)&&
+   (/Sun\s*Wise\s+[A-Z][A-Za-z0-9 ]{0,50}\s+Segregated Funds/i.test(text)||
+    /Clarica (?:Portfolio|MVP) Segregated Funds/i.test(text))&&
+   /Ongoing fund expenses/i.test(text)&&/Portfolio turnover rate:/i.test(text);
+ },
+ extract(index){
+  const warnings=[],funds=[],results=[],seen=new Set(),
+   months={january:'01',february:'02',march:'03',april:'04',may:'05',june:'06',july:'07',august:'08',september:'09',october:'10',november:'11',december:'12'};
+  const str=i=>UTIL.clean(i?.str),items=p=>(p?.items||[]).filter(i=>str(i)),pct=t=>/^\d+(?:\.\d{1,2})?%$/.test(str(t)),number=t=>UTIL.readMetric(str(t)),
+   near=(a,b)=>Math.abs(a.y-b.y)<1.8,
+   one=(list,tag)=>list.length===1?list[0]:null,
+   hit=(page,cell,kind,scope)=>({page:page.page,sourceText:str(cell),source:str(cell),box:UTIL.box(cell),
+    isMissing:number(cell)===null,kind,scope});
+  const onLine=(p,anchor)=>items(p).filter(i=>near(i,anchor));
+  const parseDate=(a,forSeries2)=>{
+   // Essential 2 prints its date on the LEFT; Elite/I/Essential on the right.
+   const hits=a.filter(i=>/^As of [A-Za-z]+ \d{1,2},? 20\d{2}$/.test(str(i))&&
+    i.y>700&&i.y<730&&(forSeries2?i.x<160:i.x>400));
+   const m=str(one(hits)).match(/^As of ([A-Za-z]+) (\d{1,2}),? (20\d{2})$/);
+   return m&&months[m[1].toLowerCase()]?`${m[3]}-${months[m[1].toLowerCase()]}-${m[2].padStart(2,'0')}`:null;
+  };
+  const series2Header=p=>{
+   const a=items(p);
+   // On pages 2/3 the issuer and series are right-aligned, not at x<325.
+   if(!one(a.filter(i=>str(i)==='Sun Life Assurance Company of Canada'&&i.y>750)))return null;
+   const familyItems=a.filter(i=>i.y>745&&i.y<762&&
+    /^(?:Sun|Wise|Essential Series 2 Segregated Funds)$/.test(str(i)));
+   if(familyItems.length!==3||UTIL.clean(familyItems.sort((a,b)=>a.x-b.x).map(str).join(' '))
+      !=='Sun Wise Essential Series 2 Segregated Funds')return null;
+   const title=a.filter(i=>i.x<420&&i.y>730&&i.y<744&&i.h>=11).sort((a,b)=>a.x-b.x);
+   const name=UTIL.clean(title.map(i=>i.str).join(' ')).replace(/^Sun\s+Wise\b/,'SunWise');
+   if(!/^SunWise Essential 2 .+ (?:Fund|Bundle)$/.test(name))return null;
+   const date=parseDate(a,true);
+   return date?{issuer:'Sun Life Assurance Company of Canada',family:'essential2',name,date}:null;
+  };
+  const header=p=>{
+   // Distinct page template: Essential Series 2 has smaller right-aligned headers.
+   if(items(p).some(i=>str(i)==='Essential Series 2 Segregated Funds'&&i.y>740))return series2Header(p);
+   // PDF.js splits the stylized 'SunWise' into 'Sun' and 'Wise'.
+   // Use printed header baselines, never holdings text or file names.
+   const top=items(p).filter(i=>i.x<325&&i.y>720&&i.y<780&&i.h>=12);
+   const ys=[...new Set(top.map(i=>Math.round(i.y*2)/2))].sort((a,b)=>b-a);
+   if(ys.length!==3)return null;
+   const lines=ys.map(y=>UTIL.clean(top.filter(i=>Math.abs(i.y-y)<1.6).sort((a,b)=>a.x-b.x).map(i=>i.str).join(' '))
+    .replace(/\bSun\s+Wise\b/g,'SunWise'));
+   if(lines[0]!=='Sun Life Assurance Company of Canada')return null;
+   const family=lines[1]==='Clarica Portfolio Segregated Funds'?'clarica-portfolio':
+    lines[1]==='Clarica MVP Segregated Funds'?'clarica-mvp':
+    lines[1]==='SunWise Elite Segregated Funds'?'elite':
+    lines[1]==='SunWise I Segregated Funds'?'i':lines[1]==='SunWise II Segregated Funds'?'ii':
+    lines[1]==='SunWise Essential Series Segregated Funds'?'essential':null;
+   if(!family)return null;
+   if(family==='clarica-portfolio'&&!/^Clarica SF .+ Fund$/.test(lines[2]))return null;
+   if(family==='clarica-mvp'&&!/^Clarica MVP .+ Fund$/.test(lines[2]))return null;
+   if(!family.startsWith('clarica-')&&!/^SunWise (?:Elite )?.+ Fund$/.test(lines[2]))return null;
+   if(family==='essential'&&!lines[2].startsWith('SunWise Essential '))return null;
+   if(family==='elite'&&!lines[2].startsWith('SunWise Elite '))return null;
+   if((family==='i'||family==='ii')&&(lines[2].startsWith('SunWise Elite ')||
+    lines[2].startsWith('SunWise Essential ')))return null;
+   const date=one(items(p).filter(i=>i.x>400&&i.y>700&&i.y<730&&/^As of [A-Za-z]+ \d{1,2},? 20\d{2}$/.test(str(i))));
+   const m=str(date).match(/^As of ([A-Za-z]+) (\d{1,2}),? (20\d{2})$/);
+   if(!m||!months[m[1].toLowerCase()])return null;
+   return {issuer:lines[0],family,name:lines[2],date:`${m[3]}-${months[m[1].toLowerCase()]}-${m[2].padStart(2,'0')}`};
+  };
+  const labels=family=>family==='elite'?['Class A','Class B','Class C']:
+   family==='i'?['Basic','Full']:family==='ii'?['Full 2001','Combined 2001','Basic 2001','Full','Combined','Basic']:
+   family==='essential2'?['Investment','Estate','Income (SL Only)']:
+   ['Investment','Estate','Income'];
+  const claricaLabels=(p,family)=>{
+   // Clarica Portfolio may print ONE shared No-load/DSC row, or TWO
+   // individually priced No-load and DSC rows. Do not expand a shared row.
+   // MVP prints two distinct contract versions; the 1987 suffix is material.
+   const a=items(p),heading=family==='clarica-portfolio'?'Sales charge option':'Fund version',
+    h=one(a.filter(i=>str(i)===heading&&i.x<120&&i.y>615&&i.y<675));
+   if(!h)return null;
+   const allowed=family==='clarica-portfolio'?['No-load/DSC','No-load','DSC']:['MVP','MVP (1987)'];
+   const printed=a.filter(i=>allowed.includes(str(i))&&i.x<120&&i.y<h.y-10&&i.y>h.y-68)
+    .sort((x,y)=>y.y-x.y).map(str);
+   if(family==='clarica-portfolio'){
+    if(printed.length===1&&printed[0]==='No-load/DSC')return printed;
+    if(printed.length===2&&printed[0]==='No-load'&&printed[1]==='DSC')return printed;
+    return null;
+   }
+   return printed.length===2&&printed[0]==='MVP'&&printed[1]==='MVP (1987)'?printed:null;
+  };
+  const claricaQuick=(p,family,names)=>{
+   const a=items(p),heading=family==='clarica-portfolio'?'Sales charge option':'Fund version',
+    labelHead=one(a.filter(i=>str(i)===heading&&i.x<120&&i.y>615&&i.y<675)),
+    ferHead=one(a.filter(i=>str(i)==='Fund expense ratio (FER)'&&labelHead&&Math.abs(i.y-labelHead.y)<9)),
+    navHead=one(a.filter(i=>str(i)==='Net asset value per unit'&&ferHead&&Math.abs(i.y-ferHead.y)<9)),
+    uosHead=one(a.filter(i=>str(i)==='Units outstanding'&&ferHead&&Math.abs(i.y-ferHead.y)<9));
+   if(!names||!labelHead||!ferHead||!navHead||!uosHead||
+    !(labelHead.x<ferHead.x&&ferHead.x<navHead.x&&navHead.x<uosHead.x))return null;
+   const rows=new Map();
+   for(const name of names){
+    const label=one(a.filter(i=>str(i)===name&&i.x<120&&i.y<labelHead.y-10&&i.y>labelHead.y-68)),
+     line=label?onLine(p,label):[],
+     fer=one(line.filter(i=>pct(i)&&i.x>ferHead.x-15&&i.x<navHead.x-25)),
+     nav=one(line.filter(i=>/^\$[\d,]+\.\d\d$/.test(str(i))&&i.x>navHead.x-10&&i.x<uosHead.x-20)),
+     qty=one(line.filter(i=>/^\d{1,3}(?:,\d{3})*$/.test(str(i))&&i.x>uosHead.x-10));
+    if(!label||!fer||!nav||!qty)return null;
+    rows.set(name,{fer,uos:Number(str(qty).replace(/,/g,''))});
+   }
+   return rows;
+  };
+  const claricaOngoing=(p,family,names)=>{
+   if(!names)return null;
+   const a=items(p),anchor=one(a.filter(i=>str(i)==='Ongoing fund expenses'&&i.x<100&&i.y>450)),
+    heading=family==='clarica-portfolio'?'Sales charge option':'Fund version',
+    classHead=one(a.filter(i=>str(i)===heading&&anchor&&i.x<120&&i.y<anchor.y-25&&i.y>anchor.y-145)),
+    merHead=one(a.filter(i=>str(i)==='MER'&&classHead&&i.y>classHead.y+9&&i.y<classHead.y+26)),
+    terHead=one(a.filter(i=>str(i)==='TER%'&&classHead&&near(i,classHead))),
+    ferHead=one(a.filter(i=>str(i)==='FER%'&&classHead&&near(i,classHead))),
+    insuranceHead=one(a.filter(i=>/^Annual insurance fee/i.test(str(i))&&classHead&&Math.abs(i.y-classHead.y)<26)),
+    next=one(a.filter(i=>str(i)==='Servicing commission'&&classHead&&i.y<classHead.y));
+   if(!anchor||!classHead||!merHead||!terHead||!ferHead||!insuranceHead||!next||
+    !a.some(i=>/trading expense ratio \(TER\)/i.test(str(i))&&i.y<anchor.y&&i.y>anchor.y-90)||
+    !(classHead.x<merHead.x&&merHead.x<terHead.x&&terHead.x<ferHead.x&&ferHead.x<insuranceHead.x))return null;
+   const centers=[merHead,terHead,ferHead,insuranceHead].map(i=>i.x+i.w/2);
+   if(centers.some((v,j)=>j&&v-centers[j-1]<35))return null;
+   const rows=new Map();
+   for(const name of names){
+    const label=one(a.filter(i=>str(i)===name&&i.x<120&&i.y<classHead.y-10&&i.y>next.y+8)),
+     line=label?onLine(p,label).filter(i=>pct(i)&&i.x>125):[],cells=[];
+    for(let j=0;j<4;j++){
+     const left=j===0?centers[0]-75:(centers[j-1]+centers[j])/2;
+     const right=j===3?centers[3]+75:(centers[j]+centers[j+1])/2;
+     const cell=one(line.filter(i=>{const x=i.x+i.w/2;return x>left&&x<right&&Math.abs(x-centers[j])<76;}));
+     if(!cell)return null;
+     cells.push(cell);
+    }
+    if(!label||new Set(cells).size!==4||line.length!==4)return null;
+    rows.set(name,{mer:cells[0],tradingTer:cells[1],fer:cells[2],insurance:cells[3]});
+   }
+   return rows;
+  };
+  const quickTable=(p,family)=>{
+   const a=items(p),ferHead=one(a.filter(i=>/^Fund expense ratio \(FER\)$/i.test(str(i))&&i.y>550));
+   const clsHead=one(a.filter(i=>str(i)==='Class'&&i.x<95&&ferHead&&Math.abs(i.y-ferHead.y)<8));
+   const navHead=one(a.filter(i=>/^Net asset value per unit$/i.test(str(i))&&ferHead&&Math.abs(i.y-ferHead.y)<8));
+   const uosHead=one(a.filter(i=>/^Units outstanding$/i.test(str(i))&&ferHead&&Math.abs(i.y-ferHead.y)<8));
+   if(!ferHead||!clsHead||!navHead||!uosHead||!(ferHead.x<navHead.x&&navHead.x<uosHead.x))return null;
+   const rows=new Map();
+   for(const name of labels(family)){
+    const label=one(a.filter(i=>str(i)===name&&i.x<100&&i.y<clsHead.y-8&&i.y>clsHead.y-(family==='ii'?115:70)));
+    if(!label)return null;
+    const line=onLine(p,label),fer=one(line.filter(i=>i.x>ferHead.x-10&&i.x<navHead.x-30&&pct(i))),
+     nav=one(line.filter(i=>i.x>navHead.x+3&&i.x<uosHead.x-15&&/^\$[\d,]+\.\d\d$/.test(str(i)))),
+     uos=one(line.filter(i=>i.x>uosHead.x+10&&/^\d{1,3}(?:,\d{3})*$/.test(str(i))));
+    if(!fer||!nav||!uos)return null;
+    rows.set(name,{fer,uos:Number(str(uos).replace(/,/g,''))});
+   }
+   return rows;
+  };
+  const ongoingTable=(p,family)=>{
+   const a=items(p);
+   const anchor=one(a.filter(i=>str(i)==='Ongoing fund expenses'&&i.x<100&&i.y>400));
+   if(!anchor||!a.some(i=>/trading expense ratio \(TER\)/i.test(str(i))&&i.y<anchor.y&&i.y>anchor.y-90))return null;
+   const classHead=one(a.filter(i=>str(i)===(family==='ii'?'Guarantee Level':'Class')&&i.x<100&&i.y<anchor.y&&i.y>anchor.y-150)),
+    merHead=one(a.filter(i=>str(i)==='MER'&&classHead&&i.y>=classHead.y-2&&i.y<classHead.y+25)),
+    terHead=one(a.filter(i=>str(i)==='TER%'&&classHead&&near(i,classHead))),
+    ferHead=one(a.filter(i=>str(i)==='FER%'&&classHead&&near(i,classHead))),
+    feeHead=one(a.filter(i=>/^Annual insurance fee/i.test(str(i))&&classHead&&Math.abs(i.y-classHead.y)<25)),
+    riderHead=family==='ii'?one(a.filter(i=>str(i)==='Optional Rider'&&classHead&&
+     Math.abs(i.y-classHead.y)<25)):null;
+   if(!classHead||!merHead||!terHead||!ferHead||!feeHead||
+    !(merHead.x<terHead.x&&terHead.x<ferHead.x&&ferHead.x<feeHead.x)||
+    (family==='ii'&&(!riderHead||riderHead.x<feeHead.x||
+     !a.some(i=>str(i)==='Earnings Enhancement Benefit'&&Math.abs(i.y-riderHead.y)<25))))return null;
+   const next=one(a.filter(i=>family==='elite'?str(i)==='Optional Riders':str(i)==='Servicing commission'));
+   if(!next||next.y>=classHead.y)return null;
+   // Different families have different column widths. Anchor each metric
+   // to its OWN printed column heading, never assume fixed PDF x positions.
+   const centers=[merHead,terHead,ferHead,feeHead,...(family==='ii'?[riderHead]:[])].map(i=>i.x+i.w/2);
+   if(centers.some((x,j)=>j&&x-centers[j-1]<25))return null;
+   const rows=new Map();
+   for(const name of labels(family)){
+    const label=one(a.filter(i=>str(i)===name&&i.x<100&&i.y<classHead.y-10&&i.y>next.y+8));
+    if(!label)return null;
+    const line=onLine(p,label).filter(i=>i.x>110&&i.x<580);
+    const cells=[];
+    for(let k=0;k<centers.length;k++){
+     const candidates=line.filter(i=>i.x>=centers[k]-55&&i.x<=centers[k]+40&&
+      (pct(i)||/^(?:--|—|–|-)$/.test(str(i)))&&
+      centers.every((center,j)=>j===k||Math.abs((i.x+i.w/2)-center)>Math.abs((i.x+i.w/2)-centers[k])-1));
+     const cell=one(candidates);
+     if(!cell)return null;
+     cells.push(cell);
+    }
+    if(new Set(cells).size!==centers.length)return null;
+    rows.set(name,{mer:cells[0],tradingTer:cells[1],fer:cells[2],insurance:cells[3],
+     ...(family==='ii'?{rider:cells[4]}:{})});
+   }
+   return rows;
+  };
+  const essentialQuick=(p)=>{
+   // Page 1 only has TWO printed FER rows: Investment / Estate (combined), Income.
+   // Do not incorrectly infer MER from these FER values.
+   const a=items(p),head=one(a.filter(i=>str(i)==='Fund expense ratio (FER)'&&i.y>620)),
+    cls=one(a.filter(i=>str(i)==='Class'&&head&&Math.abs(i.y-head.y)<9)),
+    nav=one(a.filter(i=>str(i)==='Net asset value per unit'&&head&&Math.abs(i.y-head.y)<9)),
+    uos=one(a.filter(i=>str(i)==='Units outstanding'&&head&&Math.abs(i.y-head.y)<9)),
+    options=one(a.filter(i=>str(i)==='Class option'&&i.y>590));
+   if(!head||!cls||!nav||!uos||!options||!(cls.x<head.x&&head.x<nav.x&&nav.x<uos.x))return null;
+   for(const name of ['Investment','Estate','Income']){
+    if(!one(onLine(p,options).filter(i=>str(i)===name&&i.x>200)))return null;
+   }
+   const map=new Map();
+   for(const [label,expanded] of [['Investment / Estate',['Investment','Estate']],['Income',['Income']]]){
+    const anchor=one(a.filter(i=>str(i)===label&&i.x<120&&i.y<cls.y-8&&i.y>cls.y-60));
+    if(!anchor)return null;
+    const line=onLine(p,anchor),fer=one(line.filter(i=>pct(i)&&i.x>head.x&&i.x<nav.x-20)),
+     navcell=one(line.filter(i=>/^\$[\d,]+\.\d\d$/.test(str(i))&&i.x>nav.x&&i.x<uos.x-20)),
+     qty=one(line.filter(i=>/^\d{1,3}(?:,\d{3})*$/.test(str(i))&&i.x>uos.x));
+    if(!fer||!navcell||!qty)return null;
+    const val=Number(str(qty).replace(/,/g,''));
+    for(const name of expanded)map.set(name,{fer,uos:val});
+   }
+   return map;
+  };
+  const essential2Quick=p=>{
+   const a=items(p),ferHead=one(a.filter(i=>str(i)==='Fund expense ratio (FER):'&&i.y>600)),
+    ferToken=ferHead&&one(onLine(p,ferHead).filter(i=>i.x>ferHead.x+ferHead.w&&
+     /^(?:\d+\.\d\d)%(?: to \d+\.\d\d%)?$/.test(str(i)))),
+    m=str(ferToken).match(/^(\d+\.\d\d)%(?: to (\d+\.\d\d)%)?$/),
+    unitsHead=one(a.filter(i=>str(i)==='Number of units outstanding'&&i.y>660)),
+    navHead=one(a.filter(i=>str(i)==='Net asset value per unit'&&i.y>660)),
+    options=one(a.filter(i=>str(i)==='Class option'&&i.y>600));
+   if(!m||!unitsHead||!navHead||!options||!(navHead.x<unitsHead.x)||
+    Number(m[1])>Number(m[2]||m[1])||!a.some(i=>str(i)==='FERs include taxes.'))return null;
+   for(const re of [/^Investment$/,/^Estate$/,/^Income \(SL only\)$/]){
+    if(!one(onLine(p,options).filter(i=>re.test(str(i))&&i.x>250)))return null;
+   }
+   // Some Essential 2 funds have only Investment outstanding; others combine
+   // Investment/Estate with an Income (SL Only) class. Validate the *printed*
+   // NAV and UOS pairs instead of requiring all three to exist.
+   const patterns=[
+    {re:/^Investment\/Estate Class ([\d,]+) units$/,nav:/^Investment\/Estate Class \$[\d,]+\.\d\d$/,names:['Investment','Estate']},
+    {re:/^Investment Class ([\d,]+) units$/,nav:/^Investment Class \$[\d,]+\.\d\d$/,names:['Investment']},
+    {re:/^Estate Class ([\d,]+) units$/,nav:/^Estate Class \$[\d,]+\.\d\d$/,names:['Estate']},
+    {re:/^Income Class \(SL Only\) ([\d,]+) units$/,nav:/^Income Class \(SL Only\) \$[\d,]+\.\d\d$/,names:['Income (SL Only)']}
+   ];
+   const units=new Map(),seenGroups=[];
+   for(const spec of patterns){
+    const u=one(a.filter(i=>spec.re.test(str(i))&&i.y<unitsHead.y&&i.y>unitsHead.y-100&&i.x>=unitsHead.x-18)),
+     nav=one(a.filter(i=>spec.nav.test(str(i))&&i.y<navHead.y&&i.y>navHead.y-100&&i.x>=navHead.x-18&&i.x<unitsHead.x));
+    if(Boolean(u)!==Boolean(nav))return null;
+    if(!u)continue;
+    if(Math.abs(u.y-nav.y)>2)return null;
+    const qty=Number(str(u).match(spec.re)[1].replace(/,/g,''));
+    for(const name of spec.names){if(units.has(name))return null;units.set(name,qty);}
+    seenGroups.push(spec);
+   }
+   // An unrecognized unit-count/NAV label is an unsupported layout, not a
+   // reason to silently omit a class.
+   const allUnits=a.filter(i=>/Class(?: \(SL Only\))? [\d,]+ units$/.test(str(i))&&i.y<unitsHead.y&&i.y>unitsHead.y-100);
+   const allNav=a.filter(i=>/Class(?: \(SL Only\))? \$[\d,]+\.\d\d$/.test(str(i))&&i.y<navHead.y&&i.y>navHead.y-100);
+   if(!units.size||allUnits.length!==seenGroups.length||allNav.length!==seenGroups.length)return null;
+   return {ferMin:Number(m[1]),ferMax:Number(m[2]||m[1]),units};
+  };
+  const essentialOngoing=(p,family)=>{
+   const a=items(p),anchor=one(a.filter(i=>str(i)==='Ongoing fund expenses'&&i.y>250));
+   if(!anchor||!a.some(i=>/trading expense ratio \(TER\)/i.test(str(i))&&i.y<anchor.y&&i.y>anchor.y-110))return null;
+   // Validate EXACT class MER, Trading TER and FER headings. Later insurance fee
+   // tables have another 'MER' but do not have this three-column header.
+   const merHead=one(a.filter(i=>/^MER \(annual rate as a % of the$/.test(str(i))&&i.y<anchor.y)),
+    terHead=one(a.filter(i=>str(i)==='TER%'&&merHead&&Math.abs(i.y-merHead.y)<8)),
+    ferHead=one(a.filter(i=>str(i)==='FER%'&&merHead&&Math.abs(i.y-merHead.y)<8)),
+    classHead=family==='essential'?one(a.filter(i=>str(i)==='Class'&&terHead&&Math.abs(i.y-terHead.y)<6)):null;
+   if(!merHead||!terHead||!ferHead||!(merHead.x<terHead.x&&terHead.x<ferHead.x)||
+    (family==='essential'&&!classHead)||
+    (family==='essential2'&&!a.some(i=>str(i)==='MERs include taxes'&&i.y<merHead.y)))return null;
+   if(family==='essential2'){
+    // The repeated fund title above the cost matrix is an additional anchor.
+    const fundTitle=a.filter(i=>i.y>merHead.y+10&&i.y<merHead.y+40&&i.x<420)
+     .sort((x,y)=>x.x-y.x).map(i=>i.str).join(' ').replace(/^Sun\s+Wise\b/,'SunWise');
+    if(!/^SunWise Essential 2 .+ (?:Fund|Bundle)$/.test(UTIL.clean(fundTitle)))return null;
+   }
+   const centers=[merHead,terHead,ferHead].map(i=>i.x+i.w/2);
+   if(centers[1]-centers[0]<55||centers[2]-centers[1]<55)return null;
+   const out=new Map();
+   for(const cls of labels(family)){
+    const simple=cls==='Income (SL Only)'?'Income':cls;
+    const label=one(a.filter(i=>str(i)===simple&&i.y<terHead.y-10&&i.y>terHead.y-75&&
+     i.x<(family==='essential'?100:115)));
+    if(!label)return null;
+    if(cls==='Income (SL Only)'&&!one(a.filter(i=>str(i)==='(SL Only)'&&
+      Math.abs(i.x-label.x)<15&&i.y<label.y-4&&i.y>label.y-18)))return null;
+    const candidates=onLine(p,label).filter(i=>(pct(i)||(family==='essential2'&&str(i)==='N/A'))&&i.x>120);
+    const metric=[];
+    for(let j=0;j<3;j++){
+     const left=j===0?centers[0]-75:(centers[j-1]+centers[j])/2;
+     const right=j===2?centers[2]+70:(centers[j]+centers[j+1])/2;
+     const cell=one(candidates.filter(i=>{const x=i.x+i.w/2;return x>left&&x<right&&Math.abs(x-centers[j])<60;}));
+     if(!cell)return null;
+     metric.push(cell);
+    }
+    if(new Set(metric).size!==3)return null;
+    const unavailable=family==='essential2'&&metric.every(i=>str(i)==='N/A');
+    // Partial rows (one N/A and two numeric values) are ambiguous; fail closed.
+    if(family==='essential2'&&!unavailable&&metric.some(i=>!pct(i)))return null;
+    out.set(cls,{mer:metric[0],tradingTer:metric[1],fer:metric[2],unavailable});
+   }
+   return out;
+  };
+  const ptrCell=p=>{
+   const a=items(p),anchor=one(a.filter(i=>/^Portfolio turnover rate:$/i.test(str(i))&&i.y>610));
+   if(!anchor)return null;
+   return one(onLine(p,anchor).filter(i=>i.x>anchor.x+anchor.w+0.5&&i.x<590&&pct(i)));
+  };
+  const covers=index.filter(p=>header(p)&&items(p).some(i=>/^Quick facts:$/i.test(str(i))));
+  if(!covers.length){
+   const named=index.map(p=>p.text||'').join(' ').match(/(?:Sun\s*Wise\s+[A-Z][A-Za-z0-9 ]{0,50}|Clarica (?:Portfolio|MVP))\s+Segregated Funds/i);
+   throw Error(named?'Sun Life: unsupported product family or document header ('+UTIL.clean(named[0])+'); no values guessed.':
+    'Sun Life: no verified fund cover headings.');
+  }
+  for(let n=0;n<covers.length;n++){
+   const p=covers[n],h=header(p),end=n+1<covers.length?covers[n+1].page-1:index[index.length-1].page,
+    candidate=index.filter(q=>q.page>p.page&&q.page<=end&&items(q).some(i=>str(i)==='How much does it cost?'));
+   const same=candidate.filter(q=>{const v=header(q);return !!v&&v.family===h.family&&v.name===h.name&&v.date===h.date;});
+   const f={name:h.name,productFamily:h.family==='clarica-portfolio'?'Clarica Portfolio Segregated Funds':
+    h.family==='clarica-mvp'?'Clarica MVP Segregated Funds':
+    h.family==='elite'?'SunWise Elite Segregated Funds':
+    h.family==='i'?'SunWise I Segregated Funds':h.family==='ii'?'SunWise II Segregated Funds':
+    h.family==='essential'?'SunWise Essential Series Segregated Funds':
+    'SunWise Essential Series 2 Segregated Funds',
+    startPage:p.page,endPage:end,tablePages:same.map(q=>q.page),documentType:'Fund Facts',report_date:h.date,
+    secondaryCheck:{status:'unverified',validated:0,mismatches:0}};
+   funds.push(f);
+   if(same.length!==1){warnings.push(`${h.name}: missing/ambiguous matching Ongoing fund expenses page`);continue;}
+   const q=same[0],clarica=h.family.startsWith('clarica-'),
+    classNames=clarica?claricaLabels(p,h.family):labels(h.family),
+    quick=clarica?claricaQuick(p,h.family,classNames):h.family==='essential'?essentialQuick(p):
+     h.family==='essential2'?essential2Quick(p):quickTable(p,h.family),
+    ongoing=clarica?claricaOngoing(q,h.family,classNames):
+     h.family==='essential'||h.family==='essential2'?essentialOngoing(q,h.family):ongoingTable(q,h.family),
+    ptr=ptrCell(p);
+   if(!quick||!ongoing||!ptr){warnings.push(`${h.name}: missing/ambiguous FER, MER, or PTR table`);continue;}
+   f.secondaryCheck.status='matched';
+   if(h.family==='essential2'){
+    // One printed FER or a range describes AVAILABLE classes only. Explicit
+    // N/A rows must have no disclosed NAV/UOS; numeric rows must have units.
+    const classList=labels(h.family),available=classList.filter(cls=>!ongoing.get(cls).unavailable),
+     missing=classList.filter(cls=>ongoing.get(cls).unavailable),
+     all=available.map(cls=>number(ongoing.get(cls).fer));
+    f.secondaryCheck.unavailableClasses=missing;
+    if(!all.length||available.some(cls=>!quick.units.has(cls))||
+     missing.some(cls=>quick.units.has(cls))||all.some(v=>v===null)||
+     Math.min(...all)!==quick.ferMin||Math.max(...all)!==quick.ferMax){
+     f.secondaryCheck.status='mismatch';f.secondaryCheck.mismatches=1;
+     warnings.push(`${h.name}: page-1 class availability / FER values do not match page-2 expense rows`);continue;
+    }
+   }
+   if(/total expense ratio/i.test((p.text||'')+' '+(q.text||'')))
+    warnings.push(`${h.name}: Total Expense Ratio text requires separate source-table validation; do not reinterpret printed Trading TER`);
+   for(const cls of (clarica?classNames:labels(h.family))){
+    // A printed N/A/N/A/N/A row is unavailable, not an estimated MER record.
+    if(h.family==='essential2'&&ongoing.get(cls).unavailable)continue;
+    const before=h.family==='essential2'?{uos:quick.units.get(cls),fer:null}:quick.get(cls),
+     after=ongoing.get(cls),id=UTIL.key(clarica?f.productFamily+' / '+h.name:h.name,cls,h.date);
+    if(seen.has(id)){warnings.push(`${h.name} / ${cls}: duplicate class identity`);continue;}
+    seen.add(id);
+    const mer=number(after.mer),ter=number(after.tradingTer),fer=number(after.fer),
+     preFer=before.fer?number(before.fer):null,
+     insurance=after.insurance?number(after.insurance):null,ptrV=number(ptr);
+    // Both independent FER tables must agree, and arithmetic independently
+    // verifies that MER is the MER column, not FER, Trading TER or rider fees.
+    if(mer===null||fer===null||ter===null||
+      (h.family!=='essential2'&&(preFer===null||fer!==preFer))||
+      Math.abs((mer+ter)-fer)>0.016||
+      ((h.family==='elite'||h.family==='i'||h.family==='ii'||clarica)&&insurance===null)||
+      (h.family==='ii'&&number(after.rider)===null)||ptrV===null){
+     f.secondaryCheck.mismatches++;warnings.push(`${h.name} / ${cls}: MER or cross-page FER verification failed`);continue;
+    }
+    let estimated=false;
+    if(before.uos===0){
+     const terms=(p.text||'')+' '+(q.text||'');
+     if(!/zero units outstanding.{0,100}MER.{0,60}estimat/i.test(terms)){
+      f.secondaryCheck.mismatches++;warnings.push(`${h.name} / ${cls}: zero UOS with no explicit estimated MER policy`);continue;
+     }
+     estimated=true;
+    }
+    if(/[†‡*]/.test(str(after.mer))){
+     f.secondaryCheck.mismatches++;warnings.push(`${h.name} / ${cls}: unexplained MER cell qualifier`);continue;
+    }
+    f.secondaryCheck.validated++;
+    results.push({row_id:id,fund_name:h.name,class_name:cls,report_date:h.date,year:Number(h.date.slice(0,4)),
+     MER:mer,TER:null,PTR:ptrV,metricStatus:{MER:estimated?'estimated':'not estimated'},
+     evidence:{MER:hit(q,after.mer,clarica?'sun-life-clarica-ongoing-fund-expenses-mer':'sun-life-sunwise-ongoing-fund-expenses-mer','class'),TER:null,
+      PTR:hit(p,ptr,clarica?'sun-life-clarica-quick-facts-portfolio-turnover':'sun-life-sunwise-quick-facts-portfolio-turnover','fund-level')},
+     source_page:q.page,ptr_scope:'fund-level',document_type:'Fund Facts',
+     confidence:h.family==='essential2'?'source-columns-arithmetic-and-fer-range-validated':
+      'source-column-and-cross-page-fer-validated',verified:false});
+   }
+   if(f.secondaryCheck.mismatches)f.secondaryCheck.status='mismatch';
+  }
+  if(!results.length)throw Error('Sun Life: no validated MER class rows.');
+  return {issuer:'Sun Life Assurance Company of Canada',document_type:'Fund Facts',report_date:results[0].report_date,
    year:Number(results[0].report_date.slice(0,4)),funds,results,warnings};
  }
 });
