@@ -64,6 +64,10 @@ function sameClassOrRequestedPrestige(query,candidate){
  return query===candidate||(query==='a'&&candidate==='a prestige');
 }
 function classMatchKinds(queryClass,rowClass){
+ // A published series/guarantee label must match itself exactly, even if its
+ // first word resembles shorthand used by another issuer (e.g. Standard Series 75/75).
+ // This does not broaden prefix, Prestige or bare-suffix matches.
+ if(normalize(queryClass)===normalize(rowClass))return ['exact-published'];
  const combination=classSeries(queryClass),rowCombination=rowClassSeries(rowClass);
  if(combination){
   return rowCombination&&combination.series===rowCombination.series&&
