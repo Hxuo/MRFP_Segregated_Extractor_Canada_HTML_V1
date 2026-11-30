@@ -23,5 +23,10 @@
     "key": "ivari",
     "file": "js/fmc/ivari.js",
     "name": "ivari — AIC Segregated Funds"
+  },
+  {
+    "key": "sun_life",
+    "file": "js/fmc/sun_life.js",
+    "name": "Sun Life Assurance Company of Canada — SunWise Fund Facts"
   }
 ]
