@@ -1,3 +1,76 @@
+/* Additional Empire Life product-family layout: Canoe EL Protection Portfolios.
+   Keep its title, fund classes, and table geometry independent of the
+   existing Empire Life Guaranteed Investment Funds layout. */
+function empireCanoeCover(page){
+ const clean=UTIL.clean,text=clean(page.text);
+ return /\bFund Facts\b/i.test(text)&&/The Empire Life Insurance Company/i.test(text)&&
+  /Canoe EL Protection Portfolios/i.test(text)&&/\bQuick Facts\b/i.test(text)&&
+  /Fund Portfolio Turnover Rate/i.test(text)&&
+  (page.items||[]).some(i=>/^Canoe EL .+ Protection Portfolio$/i.test(clean(i.str))&&i.x>200&&i.y>700&&i.y<745)&&
+  (page.items||[]).some(i=>/^(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},?\s+20\d{2}$/i.test(clean(i.str))&&i.x>350&&i.y>675&&i.y<710);
+}
+function extractEmpireCanoe(index){
+ const clean=UTIL.clean,txt=i=>clean(i?.str),center=i=>i.x+(i.w||0)/2;
+ const warnings=[],funds=[],results=[];
+ const months={january:'01',february:'02',march:'03',april:'04',may:'05',june:'06',july:'07',august:'08',september:'09',october:'10',november:'11',december:'12'};
+ const metric=s=>{const t=clean(s).replace(/[†‡*]+$/,'');return UTIL.isNumber(t)||/^(?:[-–—−]|n\/a|na|not available)$/i.test(t)?t:null;};
+ const covers=index.filter(empireCanoeCover);
+ for(let n=0;n<covers.length;n++){
+  const cover=covers[n],end=covers[n+1]?covers[n+1].page-1:index[index.length-1].page;
+  const nameItems=(cover.items||[]).filter(i=>/^Canoe EL .+ Protection Portfolio$/i.test(txt(i))&&i.x>200&&i.y>700&&i.y<745);
+  const dateItems=(cover.items||[]).filter(i=>/^(January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},?\s+20\d{2}$/i.test(txt(i))&&i.x>350&&i.y>675&&i.y<710);
+  if(nameItems.length!==1||dateItems.length!==1){warnings.push(`PDF page ${cover.page}: Canoe title or reporting date ambiguous.`);continue;}
+  const name=txt(nameItems[0]),dm=txt(dateItems[0]).match(/^(\w+)\s+(\d{1,2}),?\s+(20\d{2})$/i);
+  const reportDate=`${dm[3]}-${months[dm[1].toLowerCase()]}-${String(Number(dm[2])).padStart(2,'0')}`;
+  const section=index.filter(p=>p.page>=cover.page&&p.page<=end);
+  const expense=section.find(p=>/2\.\s*Ongoing Fund Expenses/i.test(clean(p.text))&&
+   /trading expense ratio\s*\(TER\)/i.test(clean(p.text))&&
+   /fund expense ratio\s*\(FER\)/i.test(clean(p.text))&&
+   (p.items||[]).some(i=>/^MER\s*\(%\)$/i.test(txt(i))));
+  const fund={name,startPage:cover.page,endPage:end,tablePages:expense?[expense.page]:[],documentType:'Fund Facts',report_date:reportDate};funds.push(fund);
+  if(!expense){warnings.push(`${name}: Canoe Ongoing Fund Expenses table / Trading TER definition not validated.`);continue;}
+  const headers={};for(const [key,re] of Object.entries({class:/^Fund Class$/i,MER:/^MER\s*\(%\)$/i,trading:/^TER\s*\(%\)$/i,FER:/^FER\s*\(%\)$/i})){
+   headers[key]=(expense.items||[]).filter(i=>re.test(txt(i)));
+  }
+  if(Object.values(headers).some(a=>a.length!==1)||
+   ![headers.class[0],headers.MER[0],headers.trading[0],headers.FER[0]].every((h,i,a)=>i===0||center(h)>center(a[i-1]))||
+   Object.values(headers).some(a=>Math.abs(a[0].y-headers.MER[0].y)>2.5)){
+   warnings.push(`${name}: expense table header geometry ambiguous.`);continue;
+  }
+  const cmer=center(headers.MER[0]),cclass=center(headers.class[0]),ctrading=center(headers.trading[0]);
+  const left=(cclass+cmer)/2,right=(cmer+ctrading)/2;
+  const trailer=(expense.items||[]).filter(i=>/^3\.\s*Trailer Commissions$/i.test(txt(i))).sort((a,b)=>b.y-a.y)[0];
+  const labels=(expense.items||[]).filter(i=>/^Protection Portfolios\s+\d{2,3}\s*\/\s*\d{2,3}$/i.test(txt(i))&&
+   center(i)<left&&i.y<headers.MER[0].y-3&&i.y>(trailer?.y??headers.MER[0].y-170)+2).sort((a,b)=>b.y-a.y);
+  if(!labels.length)warnings.push(`${name}: no validated Protection Portfolios class rows.`);
+  const ptrLabels=(cover.items||[]).filter(i=>/^Fund Portfolio Turnover Rate$/i.test(txt(i)));
+  let ptr=null,ptrEvidence=null;
+  if(ptrLabels.length===1){
+   const label=ptrLabels[0],cells=(cover.items||[]).filter(i=>Math.abs(i.y-label.y)<2.5&&i.x>=label.x+label.w-1&&metric(i.str)!==null);
+   if(cells.length===1){const cell=cells[0];ptr=UTIL.readMetric(metric(cell.str));ptrEvidence={page:cover.page,box:UTIL.box(cell),sourceText:txt(cell),source:txt(cell),isMissing:ptr===null,kind:'empire-life-canoe-fund-portfolio-turnover',scope:'fund-level'};}
+   else warnings.push(`${name}: Portfolio Turnover value could not be uniquely aligned.`);
+  }else warnings.push(`${name}: Portfolio Turnover label could not be uniquely identified.`);
+  const seen=new Set();
+  for(const label of labels){
+   const cls=txt(label).replace(/\s*\/\s*/g,'/');
+   if(seen.has(cls)){warnings.push(`${name}: duplicate ${cls} class row.`);continue;}seen.add(cls);
+   const cells=(expense.items||[]).filter(i=>Math.abs(i.y-label.y)<2.4&&center(i)>left&&center(i)<right&&metric(i.str)!==null);
+   const cell=cells.length===1?cells[0]:null;
+   if(!cell)warnings.push(`${name} / ${cls}: MER source cell missing or ambiguous.`);
+   const MER=cell?UTIL.readMetric(metric(cell.str)):null;
+   const evidence=cell?{page:expense.page,box:UTIL.box(cell),sourceText:txt(cell),source:txt(cell),isMissing:MER===null,
+    kind:'empire-life-canoe-management-expense-ratio',headingText:'Management Expense Ratio (MER)'}:null;
+   results.push({row_id:UTIL.key(name,cls,reportDate),fund_name:name,class_name:cls,report_date:reportDate,year:Number(reportDate.slice(0,4)),
+    MER,TER:null,PTR:ptr,confidence:'validated-canoe-fund-class-expense-table',verified:false,document_type:'Fund Facts',
+    metricStatus:{MER:'not estimated'},evidence:{MER:evidence,TER:null,PTR:ptrEvidence},source_page:expense.page,ptr_scope:'fund-level'});
+  }
+ }
+ if(!funds.length)throw Error('Empire Life Canoe: no valid Fund Facts cover pages.');
+ if(!results.length)throw Error('Empire Life Canoe: no validated MER/class rows.');
+ const report_date=funds.map(f=>f.report_date).sort().at(-1);
+ return {issuer:'The Empire Life Insurance Company',document_type:'Fund Facts',report_date,year:Number(report_date.slice(0,4)),funds,results,warnings};
+}
+
 /* Empire Life Fund Facts adapter.
    Reads each Fund Facts cover/Quick Facts section for fund identity, as-of date,
    and fund-level portfolio turnover; reads the Ongoing Fund Expenses table for
@@ -9,6 +82,7 @@ registerFMC({
  key:'empire_life',
  name:'The Empire Life Insurance Company — Guaranteed Investment Funds',
  detect(index){
+  if(index.some(empireCanoeCover))return true;
   return index.some(page=>{
    const text=UTIL.clean(page.text);
    return /Fund Facts/i.test(text)&&
@@ -18,6 +92,14 @@ registerFMC({
   });
  },
  extract(index){
+  if(index.some(empireCanoeCover)){
+   // A single document containing both known Empire Life product layouts must
+   // not silently discard the other family's fund groups.
+   if(index.some(page=>/Empire Life Guaranteed Investment Funds/i.test(UTIL.clean(page.text))&&
+      /\bQuick Facts\b/i.test(UTIL.clean(page.text))))
+    throw Error('Empire Life: mixed Guaranteed Investment Funds and Canoe EL layouts in one PDF require separate uploads.');
+   return extractEmpireCanoe(index);
+  }
   const warnings=[],funds=[],results=[];
   const monthMap={january:'01',february:'02',march:'03',april:'04',may:'05',june:'06',july:'07',august:'08',september:'09',october:'10',november:'11',december:'12'};
   const clean=UTIL.clean;
