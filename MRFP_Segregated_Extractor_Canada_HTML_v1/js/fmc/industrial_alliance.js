@@ -224,10 +224,157 @@ function iaSrpExtract(index){
   report_date:results.map(r=>r.report_date).sort().at(-1),year:Number(results[0].report_date.slice(0,4)),funds,results,warnings};
 }
 
+/* Industrial Alliance Fund Codes and Management Expense Ratios brochure:
+   issuer-specific multi-fund estimated-MER matrix. Only direct, printed MER
+   and Reduced MER cells qualify. Never use fund codes, MER reductions,
+   guarantee fees, or F-Class advisory fees as MER; PTR and Total TER null.
+   The cover and estimated-MER column legends are required, and source cells
+   remain page/coordinate-backed. Existing Fund Facts/profile routes untouched. */
+function iaBrochureDocument(index){
+ if(index.length<8)return false;
+ const v=UTIL.clean,front=index.slice(0,3).map(p=>v((p.items||[]).map(i=>i.str).join(' '))).join(' ');
+ return /Fund Codes and Management Expense Ratios/i.test(front)&&/[A-Za-z]+ 20\d{2}/i.test(front)&&
+  /IAG Savings and Retirement Plan/i.test(front)&&
+  index.slice(-3).some(p=>(p.items||[]).some(i=>/^Industrial Alliance Insurance and Financial Services Inc\.$/i.test(v(i.str))))&&
+  index.some(p=>(p.items||[]).some(i=>/Estimated Management Expense Ratio/i.test(v(i.str))));
+}
+function iaBrochureSchema(page){
+ const a=page.items||[],v=i=>UTIL.clean(i.str),near=(x,y,t=9)=>Math.abs(x-y)<t;
+ const head=(re,x)=>a.some(i=>i.y>510&&near(i.x,x,10)&&re.test(v(i)));
+ const leg=a.some(i=>i.x<230&&i.y>510&&/Estimated Management Expense Ratio/i.test(v(i)));
+ if(!leg)return null;
+ // These distinct header families repeat on the second half of each table.
+ const legacy=head(/^Guaranteed Surrender Series$/i,436)&&head(/^MER \(\%\)$/i,718);
+ const fClass=a.some(i=>i.x>300&&i.x<550&&i.y>510&&/^F-CLASS$/i.test(v(i)));
+ const reduced=a.some(i=>i.x>400&&i.y>510&&/^Reduced MER/i.test(v(i)));
+ const prestige=a.some(i=>i.x>320&&i.x<500&&i.y>510&&/PRESTIGE\s+(?:300|500)/i.test(v(i)));
+ const tier=prestige?(/PRESTIGE 300/i.test(a.filter(i=>i.x>320&&i.x<500&&i.y>510).map(v).join(' '))?'300':'500'):null;
+ let family,columns;
+ const c=(x,hx,label,codeRange)=>({x,headerX:hx,label,codeRange});
+ if(legacy){
+  family='legacy';columns=[
+   c(332,327,'Ecoflextra — Classic Series 75/75'),
+   c(388,383,'Ecoflextra — Guaranteed Surrender Series (before 2009-01-01)'),
+   c(500,495,'Ecoflextra — Guaranteed Surrender Series (on/after 2009-01-01)'),
+   c(611,606,'IAG SRP — Ecoflextra Series 75/100'),
+   c(723,718,'Ecoflex / My Education — Legacy')];
+ }else if(reduced&&prestige&&fClass){
+  family='f-prestige';columns=[
+   c(458,440,`IAG SRP — Classic Series 75/75 F-Class Prestige ${tier}`,[315,347]),
+   c(653,633,`IAG SRP — Series 75/100 F-Class Prestige ${tier}`,[510,543])];
+ }else if(reduced&&prestige){
+  family='prestige';columns=[
+   c(488,477,`IAG SRP / My Education+ RESP — Classic Series 75/75 Prestige ${tier}`,[302,431]),
+   c(697,687,`IAG SRP — Series 75/100 Prestige ${tier}`,[515,644])];
+ }else if(fClass&&!reduced){
+  family='f-class';columns=[
+   c(388,383,'IAG SRP — Classic Series 75/75 F-Class',[318,352]),
+   c(500,495,'IAG SRP — Series 75/100 F-Class',[430,464]),
+   c(667,662,'IAG SRP — Ecoflex Series 100/100 F-Class',[598,631])];
+ }else if(!reduced&&!fClass&&head(/^FORLIFE Series$/i,678)){
+  family='regular';columns=[
+   c(332,327,'IAG SRP — Classic Series 75/75'),
+   c(388,383,'My Education+ RESP — Classic Series 75/75'),
+   c(444,439,'IAG SRP — Series 75/100'),
+   c(555,550,'IAG SRP — Ecoflex Series 100/100'),
+   c(666,661,'IAG SRP — FORLIFE Series')];
+ }else return null;
+ // An explicit MER (or Reduced MER) column heading is mandatory for *each*
+ // populated region. Fail closed if source columns change or become ambiguous.
+ for(const col of columns){
+  const re=family==='prestige'||family==='f-prestige'?/^Reduced MER/i:/^MER \(\%\)$/i;
+  if(!head(re,col.headerX))return null;
+ }
+ const headers=a.filter(i=>i.y>510&&/^(?:MER \(\%\)|Reduced MER(?: .*)?)$/i.test(v(i)));
+ const maxY=Math.min(...columns.map(col=>headers.filter(i=>near(i.x,col.headerX,10)).map(i=>i.y)).flat())-5;
+ if(!Number.isFinite(maxY)||maxY<450)return null;
+ return {family,columns,maxY};
+}
+function iaBrochureExtract(index){
+ if(!iaBrochureDocument(index))throw Error('Industrial Alliance MER brochure: missing verified cover or estimated MER document identity.');
+ if(index.some(p=>iaSrpCover(p)||iaProfileCover(p)||iaSrpHas(p,(s,i)=>
+   /^Industrial Alliance Insurance and Financial Services Inc\.\s*\/\s*IA Clarington GIF$/i.test(s)&&i.y>720)))
+  throw Error('Industrial Alliance MER brochure: mixed IA template families must be imported separately.');
+ const v=i=>UTIL.clean(i?.str),near=(a,b,t=1.6)=>Math.abs(a-b)<=t;
+ const numeric=s=>/^\d+(?:\.\d+)?$/.test(s),eligible=s=>/^(?:-|–|—|\d+(?:\.\d+)?)$/.test(s);
+ const coverText=UTIL.clean(index.slice(0,3).map(p=>(p.items||[]).map(i=>i.str).join(' ')).join(' '));
+ const coverDate=coverText.match(/\b([A-Za-z]+) (20\d{2})\b/);
+ const footnotes=index.flatMap(p=>(p.items||[]).map(i=>v(i))).join(' ');
+ const feeDate=footnotes.match(/\bas at ([A-Za-z]+) (\d{1,2}),? (20\d{2})\b/i);
+ const months={january:'01',february:'02',march:'03',april:'04',may:'05',june:'06',july:'07',august:'08',september:'09',october:'10',november:'11',december:'12'};
+ if(!coverDate||!feeDate||coverDate[1].toLowerCase()!==feeDate[1].toLowerCase()||coverDate[2]!==feeDate[3]||!months[feeDate[1].toLowerCase()])
+  throw Error('Industrial Alliance MER brochure: cover date disagrees with effective-fee-date footnote.');
+ const reportDate=`${feeDate[3]}-${months[feeDate[1].toLowerCase()]}-${feeDate[2].padStart(2,'0')}`;
+ const year=Number(feeDate[3]),funds=[],results=[],warnings=[],seen=new Set(),fundMap=new Map();
+ const considered=[];
+ for(const p of index){
+  const a=p.items||[],isTable=a.some(i=>i.x<230&&i.y>510&&/Estimated Management Expense Ratio/i.test(v(i)));
+  if(!isTable)continue;
+  const schema=iaBrochureSchema(p);
+  if(!schema)throw Error(`Industrial Alliance MER brochure: unsupported or damaged estimated-MER matrix headers on PDF page ${p.page}`);
+  considered.push({page:p.page,family:schema.family});
+  // A financial data row must have a source fund label, two asset-allocation
+  // cells at the printed x positions, and the template's full MER cell matrix.
+  const labels=a.filter(i=>i.x>37&&i.x<44&&i.y>87&&i.y<schema.maxY&&
+   !/^(?:\*|†)/.test(v(i))&&!/^\d+$/.test(v(i))).sort((x,y)=>y.y-x.y);
+  for(const label of labels){
+   const y=label.y,cells=a.filter(i=>near(i.y,y)&&i.x>238&&i.x<765);
+   const asset=oneBand(cells,240,267,eligible),eq=oneBand(cells,271,307,eligible);
+   if(!asset||!eq||(!numeric(v(asset))&&!numeric(v(eq))))continue;
+   const extras=a.filter(i=>i.x>label.x+label.w-4&&i.x<240&&near(i.y,y,1.2)&&/^[®™]$/.test(v(i)));
+   const tm=a.filter(i=>i.x>label.x+label.w-4&&i.x<240&&i.y>y&&i.y-y<6&&/^(?:TM|®)$/i.test(v(i)));
+   const suffix=extras.some(i=>v(i)==='®')?'®':tm.some(i=>/TM/i.test(v(i)))?'™':'';
+   const name=v(label)+suffix;
+   if(!name||name.length>150)continue;
+   let fund=fundMap.get(name);
+   if(!fund){fund={name,startPage:p.page,endPage:p.page,tablePages:[],documentType:'Estimated MER Brochure',report_date:reportDate,
+     secondaryCheck:{status:'source-column-validated',validated:0,mismatches:0}};funds.push(fund);fundMap.set(name,fund);}
+   fund.endPage=Math.max(fund.endPage,p.page);
+   if(!fund.tablePages.includes(p.page))fund.tablePages.push(p.page);
+   for(const col of schema.columns){
+    const cell=oneAt(cells,col.x,eligible),raw=v(cell);
+    if(raw==='-'||raw==='–'||raw==='—')continue;
+    const cls=col.label,id=UTIL.key(name,cls,reportDate);
+    if(!cell){
+     // An entirely missing table cell cannot prove a published value;
+     // it is not fabricated as a zero or recovered from adjacent columns.
+     warnings.push(`${name} / ${cls}: missing MER-column source cell on PDF page ${p.page}`);
+     continue;
+    }
+    if(!numeric(raw)){warnings.push(`${name} / ${cls}: invalid MER-column text on PDF page ${p.page}`);continue;}
+    const mer=UTIL.readMetric(raw);
+    const codeOK=!col.codeRange||cells.some(i=>i.x>col.codeRange[0]&&i.x<col.codeRange[1]&&/^[A-Z0-9]{4,6}$/.test(v(i)));
+    const verified=mer!==null&&mer>=0&&mer<=50&&codeOK;
+    if(seen.has(id))throw Error(`Industrial Alliance MER brochure: duplicate fund/series identity ${name} / ${cls}`);
+    seen.add(id);
+    if(!verified){warnings.push(`${name} / ${cls}: invalid MER, missing matching fund code, or shifted evidence on PDF page ${p.page}`);fund.secondaryCheck.mismatches++;}
+    else fund.secondaryCheck.validated++;
+    results.push({row_id:id,fund_name:name,class_name:cls,report_date:reportDate,year:year,
+     MER:verified?mer:null,TER:null,PTR:null,metricStatus:{MER:'estimated'},
+     evidence:{MER:verified?{page:p.page,box:UTIL.box(cell),sourceText:raw,source:raw,isMissing:false,
+      estimated:true,kind:'industrial-alliance-estimated-mer-brochure',scope:'product-series-pricing-tier'}:null,
+      TER:null,PTR:null},source_page:p.page,ptr_scope:'not disclosed',
+     document_type:'Estimated MER Brochure',confidence:verified?'printed-estimated-mer-column-and-fund-validated':'unverified-estimated-mer'});
+   }
+  }
+ }
+ if(!considered.length||!results.length)throw Error('Industrial Alliance MER brochure: no validated MER matrix results.');
+ // Original brochure has seven two-page financial sections; fail closed if a
+ // table family disappears or a page is accidentally treated as code-only.
+ const count={};for(const r of considered)count[r.family]=(count[r.family]||0)+1;
+ if(!['regular','prestige','f-class','f-prestige','legacy'].every(k=>count[k]>=2))
+  throw Error('Industrial Alliance MER brochure: incomplete financial table families.');
+ for(const f of funds)if(f.secondaryCheck.mismatches)f.secondaryCheck.status='partial-source-evidence';
+ return {issuer:'Industrial Alliance Insurance and Financial Services Inc.',document_type:'Estimated MER Brochure',
+  report_date:reportDate,year:year,funds,results,warnings};
+ function oneAt(cells,x,okay){const candidates=cells.filter(i=>Math.abs(i.x-x)<=7&&okay(v(i)));return candidates.length===1?candidates[0]:null;}
+ function oneBand(cells,left,right,okay){const candidates=cells.filter(i=>i.x>=left&&i.x<=right&&okay(v(i)));return candidates.length===1?candidates[0]:null;}
+}
+
 registerFMC({
  key:'industrial_alliance',
  name:'Industrial Alliance Insurance and Financial Services Inc. — IA Clarington GIF',
- detect(index){if(iaProfileDocument(index)||index.some(iaSrpCover))return true;return index.some(p=>{
+ detect(index){if(iaBrochureDocument(index)||iaProfileDocument(index)||index.some(iaSrpCover))return true;return index.some(p=>{
   const a=p.items||[],v=i=>UTIL.clean(i.str);
   return a.some(i=>/^FUND FACTS$/i.test(v(i))&&i.y>745)&&
    a.some(i=>/^Industrial Alliance Insurance and Financial Services Inc\.\s*\/\s*IA Clarington GIF$/i.test(v(i))&&i.y>730)&&
@@ -237,6 +384,7 @@ registerFMC({
    a.some(i=>/^Guarantee Option$/i.test(v(i))&&i.x>300&&i.y>620);
  });},
  extract(index){
+  if(iaBrochureDocument(index))return iaBrochureExtract(index);
   if(iaProfileDocument(index))return iaProfileExtract(index);
   if(index.some(iaSrpCover))return iaSrpExtract(index);
   if(index.some(iaProfileCover))throw Error('Industrial Alliance: profile PDF is missing a matching insurer Legal Notices page or contains mixed templates.');
