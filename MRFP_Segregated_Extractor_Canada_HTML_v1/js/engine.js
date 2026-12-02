@@ -570,7 +570,7 @@ registerFMC({
 
 /* js/fmc/canada_life.js */
 /* Canada Life Fund Facts adapter: layout-classified Segregated Funds Policy,
-   Freedom Funds / Marketwatch, Generations and FAA/FIF. The policy matrix uses vertical
+   Freedom Funds / Marketwatch, Generations, FAA/FIF and Investor Series Contract. The policy matrix uses vertical
    series × horizontal guarantee columns; the simpler layouts use validated
    guarantee-option/level rows. Page 1 is the primary MER/PTR evidence source;
    page 2 independently cross-checks MER. Printed TER means Trading Expense Ratio
@@ -586,6 +586,7 @@ registerFMC({
     (/Canada Life Segregated Funds Policy/i.test(text)||
      /Canada Life Freedom Funds and Marketwatch policies originally with London Life/i.test(text)||
      /Canada Life Generations(?:\s*(?:TM|™|®)|\b)/i.test(text)||
+     /Canada Life Investor Series Contract/i.test(text)||
      /Flexible Accumulation Annuity and Flexible Income Fund investments originally with Great-West Life/i.test(text))&&
     /Quick facts/i.test(text)&&
     /Portfolio turnover rate/i.test(text);
@@ -635,11 +636,21 @@ registerFMC({
     /Flexible Accumulation Annuity and Flexible Income Fund investments originally with Great-West Life/i.test(text)&&
     /Quick facts/i.test(text)&&/Portfolio turnover rate/i.test(text)&&!!parseDate(page);
   };
+  // Investor Series Contract is another Canada Life Fund Facts product, with
+  // guarantee-policy rows and an *additional* enhanced-guarantee-benefit fee.
+  // Keep its route isolated from the other four previously supported families.
+  const isInvestorCover=page=>{
+   const text=clean(page.text);
+   return /The Canada Life Assurance Company/i.test(text)&&
+    /FUND FACTS/i.test(text)&&/Canada Life Investor Series Contract/i.test(text)&&
+    /Quick facts/i.test(text)&&/Portfolio turnover rate/i.test(text)&&
+    /Guarantee policy/i.test(text)&&!!parseDate(page);
+  };
   // Classify a known issuer's table layout before parsing any financial cells.
   // A supported issuer name alone is never enough to select a layout.
   const coverLayout=page=>isCover(page)?'policy-matrix':
    isFreedomCover(page)?'freedom':isGenerationsCover(page)?'generations':
-   isFAAFIFCover(page)?'faa-fif':null;
+   isFAAFIFCover(page)?'faa-fif':isInvestorCover(page)?'investor-series':null;
   const fundTitle=page=>{
    // Some Canada Life PDFs place a registered-trademark mark in its own
    // text item, slightly above the fund name. It is not a second fund title.
@@ -900,6 +911,113 @@ registerFMC({
    }
    return null;
   };
+  // Canada Life Investor Series Contract: page-1 Quick Facts has MER/NAV/UOS
+  // columns; page-2 Ongoing Expenses has MER and a *separate* Enhanced
+  // Guarantee Benefit Fee. That fee must never become MER or Total TER.
+  const investorPolicyLabel=value=>/^\d{2,3}% maturity and \d{2,3}% (?:maximum )?death benefit guarantee$/i.test(clean(value));
+  const investorValidMoney=value=>/^\d+(?:\.\d{1,2})?$/.test(clean(value));
+  const investorValidUOS=value=>/^\d{1,3}(?:,\d{3})*$/.test(clean(value));
+  const investorHeaders=(page,secondary)=>{
+   const items=page.items||[];
+   const option=oneHeader(items,/^Guarantee policy$/i);
+   const mer=oneHeader(items,secondary?/^MER \(Annual rate$/i:/^MER\s*\(\%\)$/i);
+   if(!option||!mer||!(cx(option)<cx(mer)))return null;
+   if(secondary){
+    const fee=oneHeader(items,/^Enhanced$/i),feeLine=oneHeader(items,/^Benefit Fee$/i),
+     merLine=oneHeader(items,/^fund[’']s value\)$/i);
+    if(!fee||!feeLine||!merLine||!(cx(mer)<cx(fee))||
+     Math.abs(fee.y-mer.y)>3||Math.abs(option.y-feeLine.y)>10||
+     Math.abs(merLine.y-feeLine.y)>3)return null;
+    return {option,mer,fee};
+   }
+   const nav=oneHeader(items,/^NAV\s*\(\$\)$/i),uos=oneHeader(items,/^UOS$/i);
+   if(!nav||!uos||!(cx(mer)<cx(nav)&&cx(nav)<cx(uos))||
+    [mer,nav,uos].some(h=>Math.abs(h.y-option.y)>3))return null;
+   return {option,mer,nav,uos};
+  };
+  const investorRows=(page,headers,secondary)=>{
+   if(!headers)return null;
+   const items=page.items||[];
+   const labels=items.filter(i=>i.x>=headers.option.x-5&&i.x<headers.mer.x-35&&
+    i.y<headers.option.y-5&&i.y>headers.option.y-70&&investorPolicyLabel(i.str))
+    .sort((a,b)=>b.y-a.y);
+   if(!labels.length)return null;
+   const rows=new Map();
+   for(const label of labels){
+    const className=textOf(label);
+    if(rows.has(className)){rows.set(className,{warning:'duplicate guarantee-policy label'});continue;}
+    const mer=alignedCell(items,label.y,headers.mer,22);
+    const extra=secondary?(()=>{
+     const matches=items.filter(i=>Math.abs(i.y-label.y)<2.6&&Math.abs(cx(i)-cx(headers.fee))<22&&
+      (investorValidMoney(i.str)||/^--$/.test(textOf(i))));
+     return matches.length===1?matches[0]:null;
+    })():null;
+    const nav=secondary?null:alignedCell(items,label.y,headers.nav,22);
+    const uos=secondary?null:alignedCell(items,label.y,headers.uos,22);
+    const feeText=textOf(extra);
+    if(!mer||!investorValidMoney(mer.str)||
+      (secondary&&(!extra||!(investorValidMoney(feeText)||/^--$/.test(feeText))))||
+      (!secondary&&(!nav||!uos||!investorValidMoney(nav.str)||!investorValidUOS(uos.str)))){
+     rows.set(className,{label,warning:'MER/NAV/UOS or MER/benefit-fee row is not independently aligned and validated'});
+    }else rows.set(className,{label,mer,nav,uos,fee:extra});
+   }
+   return rows;
+  };
+  const investorPTR=page=>{
+   const items=page.items||[];
+   const labels=items.filter(i=>/^Portfolio turnover rate:$/i.test(textOf(i)));
+   if(labels.length!==1)return {value:null,evidence:null,warning:'Investor Series PTR label missing or ambiguous'};
+   const label=labels[0],cells=items.filter(i=>Math.abs(i.y-label.y)<2.5&&i.x>=label.x+label.w-1&&
+    /^(?:\d+(?:\.\d+)?%|--|[-–—]|n\/a)$/i.test(textOf(i)));
+   if(cells.length!==1)return {value:null,evidence:null,warning:'Investor Series PTR cell missing or ambiguous'};
+   const cell=cells[0],raw=textOf(cell),value=/^\d/.test(raw)?UTIL.readMetric(raw):null;
+   return {value,evidence:{page:page.page,box:UTIL.box(cell),sourceText:raw,source:raw,
+    isMissing:value===null,kind:'canada-life-investor-series-portfolio-turnover-rate',scope:'fund-level'}};
+  };
+  const extractInvestorFund=(cover,sectionPages,reportDate,name,fund)=>{
+   const items=cover.items||[],h=investorHeaders(cover,false),primary=investorRows(cover,h,false);
+   const secondaryCandidates=sectionPages.filter(p=>p.page!==cover.page&&
+    /The Canada Life Assurance Company/i.test(clean(p.text))&&
+    /Canada Life Investor Series Contract/i.test(clean(p.text))&&
+    /2\.\s*Ongoing expenses/i.test(clean(p.text))&&
+    /enhanced guaranteed benefits fee/i.test(clean(p.text))&&parseDate(p)===reportDate&&
+    fundTitle(p)===name);
+   // The same printed title/date must anchor page 2, not another fund's table.
+   const second=secondaryCandidates.length===1?secondaryCandidates[0]:null;
+   const sh=second?investorHeaders(second,true):null;
+   const checked=second?investorRows(second,sh,true):null;
+   fund.tablePages=[cover.page,...(second?[second.page]:[])];
+   fund.secondaryMERValidation={status:'unavailable',page:second?.page||null,matched:0,mismatches:0};
+   if(!primary){warnings.push(`${name}: Investor Series Quick Facts guarantee-policy MER/NAV/UOS table not validated.`);return;}
+   if(!checked){warnings.push(`${name}: Investor Series page-2 Ongoing Expenses MER/Enhanced Guarantee Benefit Fee table or fund identity not validated; no MER records accepted.`);return;}
+   const ptr=investorPTR(cover);
+   if(ptr.warning)warnings.push(`${name}: ${ptr.warning}; PTR blank.`);
+   let matched=0,mismatches=0;
+   for(const [className,r] of primary){
+    const other=checked.get(className);
+    if(r.warning||!other||other.warning||!other.mer){
+     warnings.push(`${name} / ${className}: Investor Series guarantee row not cross-validated on both pages.`);continue;
+    }
+    const first=UTIL.readMetric(textOf(r.mer)),secondValue=UTIL.readMetric(textOf(other.mer));
+    if(first===null||first!==secondValue){
+     mismatches++;warnings.push(`${name} / ${className}: page-1 and page-2 MER conflict; row omitted.`);continue;
+    }
+    matched++;
+    const merEvidence={page:cover.page,box:UTIL.box(r.mer),sourceText:textOf(r.mer),source:textOf(r.mer),
+     kind:'canada-life-investor-series-management-expense-ratio',headingText:'MER (%)'};
+    results.push({row_id:UTIL.key(name,className,reportDate),fund_name:name,class_name:className,
+     report_date:reportDate,year:Number(reportDate.slice(0,4)),MER:first,TER:null,PTR:ptr.value,
+     confidence:'validated-investor-series-guarantee-policy',verified:false,document_type:'Fund Facts',
+     metricStatus:{},evidence:{MER:merEvidence,TER:null,PTR:ptr.evidence},
+     source_page:cover.page,ptr_scope:'fund-level',guarantee_policy:className,
+     product_family:'Canada Life Investor Series Contract'});
+   }
+   for(const label of checked.keys())if(!primary.has(label)){
+    mismatches++;warnings.push(`${name}: unmatched Investor Series page-2 guarantee policy ${label}.`);
+   }
+   fund.secondaryMERValidation={status:mismatches?'mismatch':matched===primary.size&&checked.size===primary.size?'matched':'partial',
+    page:second.page,matched,mismatches};
+  };
   const extractSimpleFund=(cover,sectionPages,reportDate,name,fund,layout)=>{
    const table=findSimpleQuickMERTable(cover,layout),secondary=findSimpleOngoingMERTable(sectionPages,layout);
    if(!table){warnings.push(`${name}: ${layout} Quick Facts MER/guarantee table not validated.`);return;}
@@ -969,6 +1087,13 @@ registerFMC({
    if(!name||!reportDate){warnings.push(`PDF page ${cover.page}: fund title or Fund Facts as-of date could not be validated.`);continue;}
    const sectionPages=index.filter(page=>page.page>=cover.page&&page.page<=endPage);
    const layout=coverLayout(cover);
+   if(layout==='investor-series'){
+    const fund={name,startPage:cover.page,endPage,tablePages:[],documentType:'Fund Facts',
+     report_date:reportDate,layout};
+    funds.push(fund);
+    extractInvestorFund(cover,sectionPages,reportDate,name,fund);
+    continue;
+   }
    if(layout==='freedom'||layout==='generations'||layout==='faa-fif'){
     const fund={name,startPage:cover.page,endPage,tablePages:[],documentType:'Fund Facts',report_date:reportDate,
      ...((layout==='generations'||layout==='faa-fif')?{layout}:{})};
