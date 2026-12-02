@@ -2294,10 +2294,193 @@ function iaBrochureExtract(index){
  function oneBand(cells,left,right,okay){const candidates=cells.filter(i=>i.x>=left&&i.x<=right&&okay(v(i)));return candidates.length===1?candidates[0]:null;}
 }
 
+/* IAG Savings and Retirement Plan amendment rider (October 2026).
+   This is neither the IA Clarington booklet nor the estimated MER brochure.
+   The 31 published non-F-Class series are checked against both Fund Facts
+   pages and the rider's standard amendment schedules (PDF pages 5-6).
+   The additional 31 F-Class options come only from the explicit F-Class MER
+   columns (PDF pages 8-9). All values are source-estimated. Trading TER,
+   FER, guarantee fees, management fees and underlying fees are not Total TER.
+   The entire announced five-fund schedule must validate or the import fails
+   closed; partial success on a subset of funds would be misleading. */
+function iaRiderDocument(index){
+ if(index.length<16)return false;
+ const has=(p,re)=>(p.items||[]).some(i=>re.test(UTIL.clean(i.str)));
+ return has(index[0],/RIDER TO THE IAG SAVINGS AND RETIREMENT PLAN/i)&&
+  has(index[0],/Industrial Alliance Insurance and Financial Services Inc\./i)&&
+  index.some(p=>has(p,/AMENDMENT EFFECTIVE ON OCTOBER 26, 2026/i))&&
+  index.some(p=>has(p,/Five funds are added to the fund offer/i))&&
+  index.some(p=>has(p,/MER is estimated since the fund is new or is newly available in the Series/i));
+}
+function iaRiderCover(p){
+ const has=(re,filter)=>(p.items||[]).some(i=>re.test(UTIL.clean(i.str))&&filter(i));
+ return has(/^FUND FACTS$/i,i=>i.x>490&&i.y>740)&&
+  has(/^Industrial Alliance Insurance and Financial Services Inc\.\s*\/\s*IAG Savings and Retirement Plan$/i,i=>i.y>735)&&
+  has(/^.{4,150} FUND$/i,i=>i.x>240&&i.y>725&&i.y<745)&&
+  has(/^Information as at [A-Za-z]+ \d{1,2},? 20\d{2}$/i,i=>i.y>710)&&
+  has(/^QUICK FACTS$/i,i=>i.y>680)&&
+  has(/^Guarantee Option$/i,i=>i.x>290&&i.y>650);
+}
+function iaRiderExtract(index){
+ if(!iaRiderDocument(index))throw Error('Industrial Alliance rider: unverified rider identity.');
+ const v=i=>UTIL.clean(i?.str),one=xs=>xs.length===1?xs[0]:null,
+  near=(a,b,t=1.55)=>Math.abs(a.y-b.y)<=t,cx=i=>i.x+(i.w||0)/2,
+  pct=s=>/^\d+(?:\.\d+)?%$/.test(s),number=s=>/^\d+(?:\.\d+)?$/.test(s),
+  missing=s=>/^(?:-|–|—)$/.test(s),
+  className=s=>UTIL.clean(s).replace(/[¹²³⁴*†]+$/g,'').trim(),
+  shortName=s=>UTIL.clean(s).replace(/\*/g,'').replace(/\s+FUND$/i,'').trim().toLowerCase(),
+  evidence=(p,i,kind)=>({page:p.page,box:UTIL.box(i),sourceText:v(i),source:v(i),isMissing:false,estimated:true,kind,scope:'published-guarantee-series'});
+ const pages=new Map(index.map(p=>[p.page,p]));
+ const covers=index.filter(iaRiderCover).sort((a,b)=>a.page-b.page);
+ // The announcement states five additions; don't silently accept the lone
+ // recognized (iA) title or a truncated copy of the inserted Fund Facts.
+ if(covers.length!==5)throw Error(`Industrial Alliance rider: incomplete five-fund rider, ${covers.length}/5 verified Fund Facts covers.`);
+ if(covers.at(-1).page+3!==index.at(-1).page)throw Error('Industrial Alliance rider: unexpected trailing pages after last Fund Facts section.');
+ const dates=new Set(),funds=[],results=[],byName=new Map(),seen=new Set();
+  const labelsOn=(p,labels)=>new Map(labels.map(i=>[className(v(i)),i]));
+ const getHeader=(p,re,filter)=>one((p.items||[]).filter(i=>re.test(v(i))&&filter(i)));
+ for(let n=0;n<covers.length;n++){
+  const p=covers[n],q=pages.get(p.page+1);
+  if(!q||!pages.has(p.page+2)||!pages.has(p.page+3)||
+     (n+1<covers.length&&covers[n+1].page!==p.page+4))
+   throw Error(`Industrial Alliance rider: incomplete four-page Fund Facts section at PDF page ${p.page}.`);
+  const head=getHeader(p,/^.{4,150} FUND$/i,i=>i.x>240&&i.y>725&&i.y<745);
+  const name=v(head),qname=getHeader(q,/^.{4,150} FUND$/i,i=>i.x>240&&i.y>750);
+  if(!name||v(qname)!==name||!q.items.some(i=>v(i)==='ONGOING FUND EXPENSES'))
+   throw Error(`Industrial Alliance rider: fund identity/expense-page mismatch on pages ${p.page}-${q.page}.`);
+  const dateItem=getHeader(p,/^Information as at [A-Za-z]+ \d{1,2},? 20\d{2}$/i,i=>i.y>710);
+  if(!/^Information as at October 26,? 2026$/i.test(v(dateItem)))
+   throw Error(`Industrial Alliance rider: unexpected reporting date on page ${p.page}.`);
+  const reportDate='2026-10-26';dates.add(reportDate);
+  const keyName=shortName(name);
+  if(byName.has(keyName))throw Error(`Industrial Alliance rider: duplicate fund identity ${name}.`);
+  const hm=getHeader(p,/^MER$/i,i=>i.x>435&&i.x<480&&i.y>650),
+   hc=getHeader(p,/^Guarantee Option$/i,i=>i.x>300&&i.y>650),
+   hn=getHeader(p,/^Net Asset Value per Unit$/i,i=>i.x>480&&i.y>650);
+  if(!hm||!hc||!hn||!(cx(hc)<cx(hm)&&cx(hm)<cx(hn))||Math.abs(hm.y-hc.y)>4)
+   throw Error(`Industrial Alliance rider: invalid Quick Facts MER/NAV headers on page ${p.page}.`);
+  const coverLabels=(p.items||[]).filter(i=>i.x>310&&i.x<375&&i.y>595&&i.y<hc.y-3&&
+    /\bSeries\b/.test(v(i))&&/^[A-Za-z0-9 /-]+[¹²³⁴]?$/.test(v(i)));
+  const coverRows=labelsOn(p,coverLabels),hmer=getHeader(q,/^MER\*$/i,i=>i.x>270&&i.x<325&&i.y>370&&i.y<450),
+   hter=getHeader(q,/^TER$/i,i=>i.x>355&&i.x<405&&i.y>370&&i.y<450),
+   hfer=getHeader(q,/^FER$/i,i=>i.x>435&&i.x<490&&i.y>370&&i.y<450),
+   hfee=getHeader(q,/^Guarantee Fee$/i,i=>i.x>495&&i.y>370&&i.y<450),
+   ho=getHeader(q,/^Guarantee Option$/i,i=>i.x<120&&i.y>340&&i.y<410);
+  if(!hmer||!hter||!hfer||!hfee||!ho||
+     !(cx(ho)<cx(hmer)&&cx(hmer)<cx(hter)&&cx(hter)<cx(hfer)&&cx(hfer)<cx(hfee))||
+     !q.items.some(i=>/fund expense ratio \(FER\).*trading expense ratio \(TER\)/i.test(v(i)))||
+     !q.items.some(i=>/fund's trading costs/i.test(v(i)))||
+     !q.items.some(i=>/If a fund is new or newly added to a Series, the MER and TER are estimated/i.test(v(i))))
+   throw Error(`Industrial Alliance rider: invalid expense column or estimate evidence on page ${q.page}.`);
+  const expenseLabels=(q.items||[]).filter(i=>i.x>20&&i.x<60&&i.y>245&&i.y<ho.y-4&&
+   /\bSeries\b/.test(v(i))&&/^[A-Za-z0-9 /-]+$/.test(v(i)));
+  const expenseRows=labelsOn(q,expenseLabels);
+  if(!coverRows.size||coverRows.size!==expenseRows.size||
+     [...coverRows.keys()].some(k=>!expenseRows.has(k)))
+   throw Error(`Industrial Alliance rider: Quick Facts/expense class mismatch for ${name}.`);
+  const ptrLabel=getHeader(p,/^Portfolio Turnover Rate:$/i,i=>i.x<200&&i.y>600&&i.y<660),
+   unitsLabel=getHeader(p,/^Number of Units Outstanding:$/i,i=>i.x<220&&i.y>600&&i.y<670);
+  if(!ptrLabel||!unitsLabel)throw Error(`Industrial Alliance rider: absent source PTR/units labels for ${name}.`);
+  const ptrCells=p.items.filter(i=>near(i,ptrLabel,2)&&i.x>ptrLabel.x+ptrLabel.w-2&&i.x<300);
+  const unitCells=p.items.filter(i=>near(i,unitsLabel,2)&&i.x>unitsLabel.x+unitsLabel.w-2&&i.x<300);
+  if(ptrCells.length!==1||!missing(v(ptrCells[0]))||unitCells.length!==1||!missing(v(unitCells[0])))
+   throw Error(`Industrial Alliance rider: expected explicit missing PTR/units for newly launched ${name}.`);
+  const fm={name,startPage:p.page,endPage:p.page+3,tablePages:[q.page],documentType:'Fund Facts Rider',report_date:reportDate,
+   secondaryCheck:{status:'matched',validated:0,mismatches:0}};
+  funds.push(fm);byName.set(keyName,{fund:fm,quick:new Map(),expense:new Map(),standard:new Map(),fClass:new Map()});
+  const c1=(cx(hc)+cx(hm))/2,c2=(cx(hm)+cx(hn))/2,
+   e1=(cx(ho)+cx(hmer))/2,e2=(cx(hmer)+cx(hter))/2,e3=(cx(hter)+cx(hfer))/2,e4=(cx(hfer)+cx(hfee))/2;
+  for(const [cls,label] of coverRows){
+   const row=expenseRows.get(cls),cells=p.items.filter(i=>near(i,label)),erow=q.items.filter(i=>near(i,row));
+   const qmer=one(cells.filter(i=>cx(i)>c1&&cx(i)<c2&&pct(v(i)))),
+    nav=one(cells.filter(i=>cx(i)>c2&&Math.abs(cx(i)-cx(hn))<24&&/^(?:\$\d+(?:\.\d+)?|\d+(?:\.\d+)?|–|-|—)$/.test(v(i)))),
+    m=one(erow.filter(i=>cx(i)>e1&&cx(i)<e2&&pct(v(i)))),
+    t=one(erow.filter(i=>cx(i)>e2&&cx(i)<e3&&pct(v(i)))),
+    f=one(erow.filter(i=>cx(i)>e3&&cx(i)<e4&&pct(v(i)))),
+    fee=one(erow.filter(i=>cx(i)>e4&&cx(i)<q.width&&(/^(?:-|–|—)$/.test(v(i))||pct(v(i)))));
+   const mer=UTIL.readMetric(v(m)),trading=UTIL.readMetric(v(t)),fer=UTIL.readMetric(v(f));
+   if(!qmer||!nav||!m||!t||!f||!fee||mer===null||trading===null||fer===null||
+     UTIL.readMetric(v(qmer))!==mer||Math.round((mer+trading)*100)!==Math.round(fer*100)||
+     mer<0||mer>50)
+    throw Error(`Industrial Alliance rider: financial cross-page MER/FER/NAV validation failed: ${name} / ${cls}.`);
+   const id=UTIL.key(name,cls,reportDate);if(seen.has(id))throw Error(`Industrial Alliance rider: duplicate series identity ${name} / ${cls}`);
+   seen.add(id);fm.secondaryCheck.validated++;
+   byName.get(keyName).standard.set(cls,mer);
+   const result={row_id:id,fund_name:name,class_name:cls,report_date:reportDate,year:2026,
+    MER:mer,TER:null,PTR:null,metricStatus:{MER:'estimated'},
+    evidence:{MER:evidence(q,m,'industrial-alliance-iag-rider-expenses-mer'),TER:null,PTR:null},
+    source_page:q.page,ptr_scope:'not disclosed',document_type:'Fund Facts Rider',
+    confidence:'rider-quick-facts-expenses-mer-fer-validated'};
+   results.push(result);
+  }
+ }
+ if(dates.size!==1||results.length!==31)throw Error(`Industrial Alliance rider: incomplete standard MER coverage ${results.length}/31.`);
+ // Amendment table col schemas: exact PRINTED MERs, not management fees,
+ // underlying fund fees, guarantee fees, or calculated Prestige reductions.
+ const schemas=[
+  {page:5,kind:'standard',cols:[[362.1,'Classic Series 75/75'],[398.1,'Series 75/100'],[434.1,'Ecoflex Series 100/100']]},
+  {page:6,kind:'standard',cols:[[394.2,'Classic Series 75/75 Prestige 300'],[429.8,'Classic Series 75/75 Prestige 500'],[465.8,'Series 75/100 Prestige 300'],[501.8,'Series 75/100 Prestige 500']]},
+  {page:8,kind:'f-class',cols:[[362.1,'Classic Series 75/75 F-Class'],[398.1,'Series 75/100 F-Class'],[434.1,'Ecoflex Series 100/100 F-Class']]},
+  {page:9,kind:'f-class',cols:[[393.6,'Classic Series 75/75 F-Class Prestige 300'],[429.6,'Classic Series 75/75 F-Class Prestige 500'],[465.6,'Series 75/100 F-Class Prestige 300'],[501.6,'Series 75/100 F-Class Prestige 500']]}
+ ];
+ let standardChecks=0,fChecks=0;
+ for(const schema of schemas){
+  const p=pages.get(schema.page);if(!p)throw Error(`Industrial Alliance rider: missing amendment MER page ${schema.page}.`);
+  const hdr=p.items.filter(i=>/Management Expense Ratio/i.test(v(i)));
+  const estimate=p.items.some(i=>/MER is estimated since the fund is new or is newly available in the Series/i.test(v(i)));
+  const intro=p.items.some(i=>/MER/i.test(v(i))&&/AS AT OCTOBER 26,?\s*2026/i.test(v(i)));
+  if(!hdr.length||!estimate||!intro||
+    (schema.kind==='f-class'&&!p.items.some(i=>/F-CLASS/i.test(v(i)))))
+   throw Error(`Industrial Alliance rider: altered MER amendment schedule on page ${schema.page}.`);
+  const labels=p.items.filter(i=>i.x>31&&i.x<39&&i.y>205&&i.y<650&&
+    /\*/.test(v(i))&&/[A-Za-z]{4}/.test(v(i)));
+  if(labels.length!==5)throw Error(`Industrial Alliance rider: expected five source fund rows on schedule page ${schema.page}, found ${labels.length}.`);
+  const covered=new Set();
+  for(const label of labels){
+   const key=shortName(v(label)),entry=byName.get(key);
+   if(!entry||covered.has(key))throw Error(`Industrial Alliance rider: unpaired or duplicate amendment fund row ${v(label)} on page ${schema.page}.`);
+   covered.add(key);const cells=p.items.filter(i=>near(i,label));
+   // All displayed slots must be present (a printed '-' means no series).
+   for(const [x,cls] of schema.cols){
+    const cell=one(cells.filter(i=>Math.abs(i.x-x)<9&&(number(v(i))||missing(v(i)))));
+    if(!cell)throw Error(`Industrial Alliance rider: missing or shifted amendment MER cell on page ${schema.page} / ${v(label)} / ${cls}.`);
+    if(missing(v(cell))){
+     if(schema.kind==='standard'&&entry.standard.has(cls))
+      throw Error(`Industrial Alliance rider: published MER missing from amendment cross-check ${entry.fund.name} / ${cls}.`);
+     continue;
+    }
+    const mer=UTIL.readMetric(v(cell));
+    if(mer===null||mer<0||mer>50)throw Error(`Industrial Alliance rider: invalid matrix MER on page ${schema.page} / ${entry.fund.name} / ${cls}.`);
+    if(schema.kind==='standard'){
+     if(!entry.standard.has(cls)||entry.standard.get(cls)!==mer)
+      throw Error(`Industrial Alliance rider: MER differs between amendment and Fund Facts for ${entry.fund.name} / ${cls}.`);
+     standardChecks++;
+    }else{
+     const id=UTIL.key(entry.fund.name,cls,'2026-10-26');
+     if(seen.has(id))throw Error(`Industrial Alliance rider: duplicate F-Class series identity ${entry.fund.name} / ${cls}.`);
+     seen.add(id);entry.fClass.set(cls,mer);entry.fund.secondaryCheck.validated++;
+     if(!entry.fund.tablePages.includes(p.page))entry.fund.tablePages.push(p.page);
+     results.push({row_id:id,fund_name:entry.fund.name,class_name:cls,report_date:'2026-10-26',year:2026,
+      MER:mer,TER:null,PTR:null,metricStatus:{MER:'estimated'},
+      evidence:{MER:evidence(p,cell,'industrial-alliance-iag-rider-f-class-mer'),TER:null,PTR:null},
+      source_page:p.page,ptr_scope:'not disclosed',document_type:'Fund Facts Rider',
+      confidence:'rider-explicit-f-class-mer-column-validated'});fChecks++;
+    }
+   }
+  }
+  if(covered.size!==5)throw Error(`Industrial Alliance rider: incomplete source fund rows on page ${schema.page}.`);
+ }
+ if(standardChecks!==31||fChecks!==31||results.length!==62||seen.size!==62)
+  throw Error(`Industrial Alliance rider: incomplete/duplicate series coverage (standard ${standardChecks}/31, F-Class ${fChecks}/31).`);
+ for(const fund of funds)fund.tablePages.sort((a,b)=>a-b);
+ return {issuer:'Industrial Alliance Insurance and Financial Services Inc.',document_type:'Fund Facts Rider',
+  report_date:'2026-10-26',year:2026,funds,results,warnings:[]};
+}
+
 registerFMC({
  key:'industrial_alliance',
  name:'Industrial Alliance Insurance and Financial Services Inc. — IA Clarington GIF',
- detect(index){if(iaBrochureDocument(index)||iaProfileDocument(index)||index.some(iaSrpCover))return true;return index.some(p=>{
+ detect(index){if(iaRiderDocument(index)||iaBrochureDocument(index)||iaProfileDocument(index)||index.some(iaSrpCover))return true;return index.some(p=>{
   const a=p.items||[],v=i=>UTIL.clean(i.str);
   return a.some(i=>/^FUND FACTS$/i.test(v(i))&&i.y>745)&&
    a.some(i=>/^Industrial Alliance Insurance and Financial Services Inc\.\s*\/\s*IA Clarington GIF$/i.test(v(i))&&i.y>730)&&
@@ -2307,6 +2490,7 @@ registerFMC({
    a.some(i=>/^Guarantee Option$/i.test(v(i))&&i.x>300&&i.y>620);
  });},
  extract(index){
+  if(iaRiderDocument(index))return iaRiderExtract(index);
   if(iaBrochureDocument(index))return iaBrochureExtract(index);
   if(iaProfileDocument(index))return iaProfileExtract(index);
   if(index.some(iaSrpCover))return iaSrpExtract(index);
