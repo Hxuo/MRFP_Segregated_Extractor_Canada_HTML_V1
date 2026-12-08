@@ -74,8 +74,8 @@ ${autoFilter}
 </worksheet>`;
 }
 
-const files=table=>{
- const sheets=cols(table);
+const files=(table,overrideSheets)=>{
+ const sheets=overrideSheets||cols(table);
  return [
  ['[Content_Types].xml',`<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>`],
  ['_rels/.rels',`<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`],
@@ -105,6 +105,18 @@ function zip(entries){
  return new Blob(chunks,{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
 }
 function excel(docs){return zip(files(docs));}
+function filteredExcel(records){
+ const byDocument=new Map();
+ for(const item of records||[]){
+  const doc=item.doc||{},id=String(doc.hash||'');
+  if(!byDocument.has(id))byDocument.set(id,{...doc,results:[]});
+  byDocument.get(id).results.push(item.row);
+ }
+ const docs=[...byDocument.values()],sheets=cols(docs),lipper=sheets[1];let n=1;
+ const ids=new Map((records||[]).map(item=>[String(item.doc?.hash)+'\u0000'+String(item.row?.row_id),item.lipperId||'']));
+ for(const doc of docs)for(const r of doc.results){lipper[n][0]=ids.get(String(doc.hash)+'\u0000'+String(r.row_id))||'';n++;}
+ return zip(files(docs,sheets));
+}
 function filteredCsv(records){
  const output=[['Lipper ID','Fund Name','MER','TER','PTR','MRFP DATE']];
  for(const item of records||[]){
@@ -122,5 +134,5 @@ function csv(docs){
  const q=v=>'"'+String(v??'').replace(/"/g,'""')+'"';
  return new Blob(['\ufeff'+output.map(r=>r.map(q).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});
 }
-global.MRFP_EXPORT={excel,csv,filteredCsv,fullName};
+global.MRFP_EXPORT={excel,csv,filteredCsv,filteredExcel,fullName};
 })(globalThis);
