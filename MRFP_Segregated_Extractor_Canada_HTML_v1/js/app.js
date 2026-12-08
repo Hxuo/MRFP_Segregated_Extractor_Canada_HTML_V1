@@ -1,8 +1,8 @@
 /* Multi-fund browser controller. No insurer-specific parsing or source heuristics. */
 (function(global){'use strict';
 const $=id=>document.getElementById(id),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const STORE=global.MRFP_STORAGE,PDF=global.MRFP_PDF,ENG=global.SEGREGATED_ENGINE,VIEW=global.MRFP_EVIDENCE_VIEWER,EXP=global.MRFP_EXPORT,FILTER=global.MRFP_FILTER,FILTER_EXCEL=global.MRFP_FILTER_EXCEL;
-const st={queue:[],queuePreviewFile:null,docs:[],active:null,filter:'all',search:'',page:0,historyPage:0,historySize:10,processing:false,cancel:false,failed:0,editKey:null,rescanResult:null,confirmation:null,neededFilter:{applied:false,input:'',entries:[],matches:[],matchedEntries:0,unmatchedEntries:[],idConflicts:0,docsSearched:0,previousActiveHash:null,source:null},filteredUpload:null,filteredUploadPage:1};
+const STORE=global.MRFP_STORAGE,PDF=global.MRFP_PDF,ENG=global.SEGREGATED_ENGINE,VIEW=global.MRFP_EVIDENCE_VIEWER,EXP=global.MRFP_EXPORT,FILTER=global.MRFP_FILTER,FILTER_EXCEL=global.MRFP_FILTER_EXCEL,LCORE=global.MRFP_LCORE;
+const st={queue:[],queuePreviewFile:null,docs:[],active:null,filter:'all',search:'',page:0,historyPage:0,historySize:10,processing:false,cancel:false,failed:0,editKey:null,rescanReview:null,rescanReading:false,confirmation:null,neededFilter:{applied:false,input:'',entries:[],matches:[],matchedEntries:0,unmatchedEntries:[],idConflicts:0,docsSearched:0,previousActiveHash:null,source:null},filteredUpload:null,filteredUploadPage:1,lcorePending:null};
 const EMPTY_OVERVIEW='<div class="emptyIcon">▤</div>Choose one or more segregated-fund PDFs and select <b>Extract</b>.<br><small>Each PDF remains a separate document; all funds and classes within it stay grouped.</small>'; 
 const fmt=n=>n===null||n===undefined?'—':Number(n).toFixed(2);
 const metricCell=(r,k)=>`${fmt(r[k])}${k==='MER'&&r.metricStatus?.MER==='estimated'&&r[k]!==null?'<small class="seg-estimated" title="Source document identifies this MER as an estimate">est.</small>':''}`;
@@ -124,6 +124,20 @@ async function activate(doc){
  $('pdfUnavailable').classList.add('hidden');renderGroups();renderBatch();renderRecent();updateRemoveButton();showPage('extract');
  await VIEW.open(doc.blob||null,doc);
 }
+// Close only the active document; saved records and workspace membership are untouched.
+function deselectRecentDocument(){
+ st.active=null;st.queuePreviewFile=null;st.filter='all';st.search='';st.page=0;st.editKey=null;
+ $('fundSearch').value='';$('fundSelect').innerHTML='<option value="all">All funds</option>';
+ VIEW.reset();$('pdfUnavailable').textContent='No document selected.';$('pdfUnavailable').classList.remove('hidden');
+ $('actions').classList.add('hidden');
+ // Cross-document Data Needed Only results remain available independently of the PDF selection.
+ renderGroups();renderBatch();renderRecent();
+}
+async function toggleRecentDocument(hash){
+ const doc=st.docs.find(d=>d.hash===hash);if(!doc)return;
+ if(st.active?.hash===hash){deselectRecentDocument();return;}
+ await activate(doc);
+}
 // Shared, FMC-independent PDF navigation used by both fund names and the dropdown.
 // A fund-name click only opens its accordion and navigates; it does NOT filter the list.
 function navigateToFund(index,section){
@@ -158,8 +172,7 @@ function renderFilteredGroups(){
  const root=$('result'),records=currentFilteredRecords();root.replaceChildren();
  $('overview').classList.add('hidden');$('resultPager').classList.add('hidden');
  $('fundSelect').disabled=true;$('fundSearch').disabled=true;
- $('exportSelected').disabled=!st.active||st.filter==='all';$('exportDocument').disabled=!st.active;
- $('exportFiltered').disabled=!records.length;$('clearNeededFilter').classList.remove('hidden');
+ updateDownloadAvailability();$('clearNeededFilter').classList.remove('hidden');
  $('neededFilterSummary').classList.remove('hidden');
  const unmatched=st.neededFilter.unmatchedEntries||[];
  const unmatchedList=unmatched.length?`<section class="seg-filter-unmatched"><h3>Unmatched entries (${unmatched.length})</h3><p>These imported requests were not found among successfully extracted records in the PDFs currently listed in Recent Documents. They are retained here and are not treated as extracted results.</p><div class="seg-filter-unmatched-scroll"><table><thead><tr><th>Asset ID / Lipper ID</th><th>Fund Name</th><th>Status</th></tr></thead><tbody>${unmatched.map(e=>`<tr><td>${esc(e.id||'—')}</td><td>${esc(e.name||e.original||'Fund name missing')}</td><td>No matching extracted record</td></tr>`).join('')}</tbody></table></div></section>`:'';
@@ -192,10 +205,9 @@ function renderFilteredGroups(){
 }
 function renderGroups(){
  if(st.neededFilter.applied){renderFilteredGroups();return;}
- $('neededFilterSummary').classList.add('hidden');$('clearNeededFilter').classList.add('hidden');$('exportFiltered').disabled=true;
+ $('neededFilterSummary').classList.add('hidden');$('clearNeededFilter').classList.add('hidden');updateDownloadAvailability();
  $('fundSelect').disabled=false;$('fundSearch').disabled=false;
  const doc=st.active,root=$('result');root.replaceChildren();
- $('exportSelected').disabled=!doc||st.filter==='all';$('exportDocument').disabled=!doc;
  if(!doc){$('overview').classList.remove('hidden');if(!st.queuePreviewFile)$('overview').innerHTML=EMPTY_OVERVIEW;$('docNotes').textContent='';$('resultPager').classList.add('hidden');return;}
  const list=groupRows(),size=10,pages=Math.max(1,Math.ceil(list.length/size));st.page=Math.min(Math.max(0,st.page),pages-1);
  const chunk=list.slice(st.page*size,(st.page+1)*size);
@@ -328,7 +340,7 @@ async function clearNeededFilter(){
  const previousHash=st.neededFilter.previousActiveHash;
  const restore=st.docs.find(d=>d.hash===previousHash)||st.active||getListed()[0]||null;
  Object.assign(st.neededFilter,{applied:false,matches:[],matchedEntries:0,unmatchedEntries:[],idConflicts:0,docsSearched:0,previousActiveHash:null,source:null});
- $('neededFilterSummary').classList.add('hidden');$('clearNeededFilter').classList.add('hidden');$('exportFiltered').disabled=true;
+ $('neededFilterSummary').classList.add('hidden');$('clearNeededFilter').classList.add('hidden');updateDownloadAvailability();
  if(restore)await activate(restore);
  else{st.active=null;VIEW.reset();$('pdfUnavailable').classList.remove('hidden');$('pdfUnavailable').textContent='No document selected.';$('actions').classList.add('hidden');renderGroups();updateRemoveButton();}
  notify('Data Needed Only filter cleared. Original extraction results restored without re-scanning.');
@@ -376,19 +388,148 @@ function download(blob,name){const url=URL.createObjectURL(blob),a=document.crea
 function exportDocs(docs,name){if(!docs.length){notify('No records available for that export.');return;}
  const format=$('exportFormat').value;const blob=EXP[format==='csv'?'csv':'excel'](docs);download(blob,name+'.'+(format==='csv'?'csv':'xlsx'));
 }
-function exportScope(scope){
- const doc=st.active,all=getListed();
- if(scope==='selected'){if(!doc||st.filter==='all')return;const f=doc.funds[Number(st.filter)];if(!f)return;
-  exportDocs([{...doc,funds:[f],results:doc.results.filter(r=>r.fund_name===f.name)}],'segregated_selected_fund');}
- if(scope==='document'&&doc)exportDocs([doc],'segregated_current_document');
- if(scope==='listed')exportDocs(all,'segregated_listed_documents');
- if(scope==='saved')exportDocs(st.docs,'segregated_all_saved');
+// Four explicit export scopes. The 10-fund UI pager never restricts exports.
+function downloadContext(){
+ const filtered=st.neededFilter.applied?currentFilteredRecords():[];
+ return {active:st.active,listed:getListed(),saved:st.docs,fund:st.filter,search:st.search,filterApplied:st.neededFilter.applied,filtered};
+}
+function downloadRecords(scope){return LCORE.selectRecords(scope,downloadContext());}
+function updateDownloadAvailability(){
+ const filtered=$('downloadDataPanel')?.querySelector('[data-data-scope="filtered"]');
+ if(filtered)filtered.disabled=!st.neededFilter.applied||!(st.neededFilter.matches||[]).length;
+ const lcoreScope=$('lcoreScope');
+ if(lcoreScope){
+  const option=[...lcoreScope.options].find(x=>x.value==='filtered');
+  if(option)option.disabled=!st.neededFilter.applied||!(st.neededFilter.matches||[]).length;
+  // If an active filter is cleared, avoid leaving a disabled radio selected.
+  if(lcoreScope.selectedOptions[0]?.disabled){lcoreScope.value='all';updateLcoreDropdownSummary();}
+  for(const radio of document.querySelectorAll('input[name="lcoreScopeRadio"]')){
+   const match=[...lcoreScope.options].find(o=>o.value===radio.value);
+   radio.disabled=!!match?.disabled;
+   radio.checked=lcoreScope.value===radio.value;
+  }
+ }
+}
+function exportDataScope(scope){
+ const records=downloadRecords(scope);
+ if(!records.length){notify('No records available for Download '+scope+' Data.');return;}
+ const format=$('exportFormat').value;
+ const filteredVisible=st.neededFilter.applied&&(scope==='filtered'||scope==='showed');
+ let blob;
+ if(filteredVisible){
+  const current=new Map(filteredExportRecords().map(item=>[String(item.doc.hash)+'\u0000'+String(item.row.row_id),item]));
+  const filtered=records.map(({doc,row})=>current.get(String(doc.hash)+'\u0000'+String(row.row_id))||{doc,row,lipperId:''});
+  blob=format==='csv'?EXP.filteredCsv(filtered):EXP.filteredExcel(filtered);
+ }else{
+  const docs=LCORE.packAsDocs(records);
+  blob=format==='csv'?EXP.csv(docs):EXP.excel(docs);
+ }
+ const ext=format==='csv'?'csv':'xlsx';
+ download(blob,'segregated_'+scope+'_data.'+ext);
+ notify('Downloaded '+records.length+' '+scope+' data row(s) as '+ext.toUpperCase()+'.');
+}
+function closeDownloadMenus(){
+ for(const [toggle,panel] of [['downloadDataToggle','downloadDataPanel'],['downloadLcoreToggle','downloadLcorePanel']]){
+  $(panel).classList.add('hidden');$(toggle).setAttribute('aria-expanded','false');
+ }
+}
+function toggleDownloadMenu(which){
+ const panel=$(which==='data'?'downloadDataPanel':'downloadLcorePanel');
+ const shouldOpen=panel.classList.contains('hidden');closeDownloadMenus();
+ if(shouldOpen){panel.classList.remove('hidden');$(which==='data'?'downloadDataToggle':'downloadLcoreToggle').setAttribute('aria-expanded','true');}
+}
+function finishLcoreExport(){
+ const pending=st.lcorePending;if(!pending)return;
+ const resolution=LCORE.resolveMapping(pending.prepared,pending.decisions);
+ if(resolution.errors.length){$('lcoreValidationError').textContent=resolution.errors.join(' | ');$('lcoreValidationError').classList.remove('hidden');return;}
+ try{
+  const output=LCORE.serialize(pending.records,resolution.mapping,pending.format);
+  download(output.blob,'segregated_lcore_'+pending.scope+'.'+pending.format);
+  const count=output.rows;st.lcorePending=null;
+  if($('lcoreValidationDialog').open)$('lcoreValidationDialog').close();
+  notify('Downloaded '+count+' LCORE row(s) with 5 columns. Any unmapped Lipper IDs remain blank.');
+ }catch(error){$('lcoreValidationError').textContent=error.message;$('lcoreValidationError').classList.remove('hidden');notify('LCORE export failed: '+error.message);}
+}
+function renderLcoreIssues(){
+ const pending=st.lcorePending;if(!pending)return;
+ const issues=pending.prepared.issues,done=issues.filter(item=>pending.decisions.has(item.key)).length;
+ $('lcoreValidationProgress').textContent=`${issues.length} ambiguous mapping(s) · ${done} resolved · ${issues.length-done} remaining`;
+ const area=$('lcoreValidationIssues');area.replaceChildren();
+ for(const item of issues){
+  const box=document.createElement('section');box.className='seg-lcore-issue';
+  const heading=document.createElement('strong');heading.textContent=item.title;
+  const description=document.createElement('p');
+  description.textContent=item.type==='id'?`Supplied Lipper ID: ${item.id}`:`${item.record?.issuer||''} · ${item.record?.fund||''} · ${item.record?.className||''}`;
+  const label=document.createElement('label');label.textContent=item.type==='id'?'Choose the intended share class':'Choose the Lipper ID for this class';
+  const select=document.createElement('select');select.setAttribute('aria-label',description.textContent+' — choose resolution');
+  const placeholder=new Option('Select a resolution…','');placeholder.disabled=true;select.add(placeholder);
+  for(const option of item.candidates)select.add(new Option(option.label,option.value));
+  select.add(new Option('Leave Lipper ID blank','__blank__'));
+  const existing=pending.decisions.get(item.key);
+  if(existing!==undefined)select.value=existing||'__blank__';
+  else select.selectedIndex=0;
+  select.addEventListener('change',()=>{pending.decisions.set(item.key,select.value==='__blank__'?'':select.value);refreshLcoreDialog();});
+  label.appendChild(select);box.append(heading,description,label);area.appendChild(box);
+ }
+ refreshLcoreDialog();
+}
+function refreshLcoreDialog(){
+ const pending=st.lcorePending;if(!pending)return;
+ const issues=pending.prepared.issues,done=issues.filter(issue=>pending.decisions.has(issue.key)).length;
+ $('lcoreValidationProgress').textContent=`${issues.length} ambiguous mapping(s) · ${done} resolved · ${issues.length-done} remaining`;
+ const allResolved=done===issues.length;
+ const errors=allResolved?LCORE.resolveMapping(pending.prepared,pending.decisions).errors:[];
+ $('lcoreConfirmDownload').disabled=!allResolved||!!errors.length;
+ $('lcoreValidationError').textContent=errors.join(' | ');$('lcoreValidationError').classList.toggle('hidden',!errors.length);
+}
+function cancelLcoreValidation(){st.lcorePending=null;if($('lcoreValidationDialog').open)$('lcoreValidationDialog').close();}
+function startLcoreExport(){
+ const scope=$('lcoreScope').value,format=$('lcoreFormat').value,records=downloadRecords(scope);
+ closeDownloadMenus();
+ if(!records.length){notify('No extracted rows available for this LCORE scope.');return;}
+ try{
+  // All saved identities form the matching universe even if the selected export
+  // shows only one class. A fund-level ID can never become 'unambiguous' merely
+  // because the current view/search hides its other classes.
+  const prepared=LCORE.prepareMapping(st.neededFilter.applied?st.neededFilter.entries:[],st.docs,records);
+  st.lcorePending={scope,format,records,prepared,decisions:new Map()};
+  if(!prepared.issues.length){finishLcoreExport();return;}
+  renderLcoreIssues();$('lcoreValidationDialog').showModal();
+  notify('Resolve '+prepared.issues.length+' Lipper ID ambiguity/ambiguities before exporting.');
+ }catch(error){st.lcorePending=null;notify('LCORE export failed: '+error.message);}
+}
+function updateLcoreDropdownSummary(){
+ const label=$('lcoreScope').selectedOptions[0]?.textContent||'';
+ $('lcoreDownloadSummary').textContent=label+' · '+$('lcoreFormat').value.toUpperCase()+' · Lipper IDs assigned only where matched';
+}
+function bindDownloadMenus(){
+ for(const radio of document.querySelectorAll('input[name="lcoreScopeRadio"]')){
+  radio.addEventListener('change',()=>{if(radio.checked&&!radio.disabled){$('lcoreScope').value=radio.value;updateLcoreDropdownSummary();}});
+ }
+ $('lcoreFormat').addEventListener('change',updateLcoreDropdownSummary);
+ updateLcoreDropdownSummary();
+ $('downloadDataToggle').addEventListener('click',()=>toggleDownloadMenu('data'));
+ $('downloadLcoreToggle').addEventListener('click',()=>toggleDownloadMenu('lcore'));
+ $('downloadDataPanel').addEventListener('click',event=>{
+  const b=event.target.closest('button[data-data-scope]');if(!b||b.disabled)return;
+  closeDownloadMenus();try{exportDataScope(b.dataset.dataScope);}catch(error){notify('Download Data failed: '+error.message);}
+ });
+ $('downloadLcoreNow').addEventListener('click',startLcoreExport);
+ $('lcoreValidationClose').addEventListener('click',cancelLcoreValidation);
+ $('lcoreValidationCancel').addEventListener('click',cancelLcoreValidation);
+ $('lcoreConfirmDownload').addEventListener('click',finishLcoreExport);
+ $('lcoreValidationDialog').addEventListener('cancel',()=>{st.lcorePending=null;});
+ $('lcoreValidationDialog').addEventListener('close',()=>{st.lcorePending=null;});
+ document.addEventListener('pointerdown',e=>{if(!e.target.closest('#downloadDataMenu')&&!e.target.closest('#downloadLcoreMenu'))closeDownloadMenus();});
+ document.addEventListener('keydown',e=>{if(e.key==='Escape')closeDownloadMenus();});
+ updateDownloadAvailability();
 }
 async function renderRecent(){const listed=getListed();$('history').replaceChildren();
  if(!listed.length){$('history').innerHTML='<p class="muted">No recent documents. Your extraction appears here after processing.</p>';updateRemoveButton();return;}
  for(const doc of listed.slice(0,12)){
-  const item=document.createElement('div');item.className='seg-batch-entry seg-recent-entry'+(st.active?.hash===doc.hash?' is-selected':'');
-  item.innerHTML=`<span class="seg-batch-name"><b>${esc(doc.filename)}</b><br><small class="muted">${doc.funds?.length||0} funds · ${doc.results?.length||0} classes · ${doc.report_date||'—'} · ${doc.verified?'Verified':'Unverified'}</small></span><button type="button" class="ghost seg-btn" data-open="${esc(doc.hash)}" aria-current="${st.active?.hash===doc.hash?'true':'false'}">Open</button>`;
+  const item=document.createElement('button');item.type='button';item.className='seg-batch-entry seg-recent-entry'+(st.active?.hash===doc.hash?' is-selected':'');
+  item.dataset.open=doc.hash;item.setAttribute('aria-current',st.active?.hash===doc.hash?'true':'false');
+  item.innerHTML=`<span class="seg-batch-name"><b>${esc(doc.filename)}</b><br><small class="muted">${doc.funds?.length||0} funds · ${doc.results?.length||0} classes · ${doc.report_date||'—'} · ${doc.verified?'Verified':'Unverified'}</small></span>`;
   $('history').appendChild(item);
  }
  updateRemoveButton();
@@ -405,16 +546,142 @@ function renderReports(){const docs=st.docs,c=counts(docs);$('reportStats').inne
 }
 async function storageOverview(){$('storageOverview').textContent=`${st.docs.length} saved PDF records · ${st.docs.filter(d=>d.blob).length} local PDF copies · ${STORE.isTemporary()?'Temporary memory mode (IndexedDB unavailable)':'IndexedDB persistent browser storage'}.`}
 function confirmAction(title,message,callback,proceedLabel='Confirm'){st.confirmation=callback;$('confirmTitle').textContent=title;$('confirmMessage').textContent=message;$('confirmProceed').textContent=proceedLabel;$('confirmDialog').showModal();}
+// Re-scan review is independent of the extraction-results filter and pagination.
+const RESCAN_METRICS=['MER','TER','PTR'];
+const rescanIdentity=r=>JSON.stringify([r.fund_name,r.class_name,r.productFamily??r.product_family??null]);
+const rescanDate=(r,d)=>r.report_date??d.report_date??null;
+const rescanStatus=r=>r.metricStatus?.MER??'unverified';
+function stableRescanValue(v){
+ if(Array.isArray(v))return v.map(stableRescanValue);
+ if(v&&typeof v==='object')return Object.fromEntries(Object.keys(v).sort().map(k=>[k,stableRescanValue(v[k])]));
+ return v??null;
+}
+function rescanEvidence(r,d){
+ const mapped=d.evidenceMap?.rows?.[r.row_id];
+ // Compare the source references, not the mapped financial values (compared separately).
+ const locations=Object.fromEntries(RESCAN_METRICS.map(k=>{const hit=mapped?.metrics?.[k];
+  const location=hit?Object.fromEntries(Object.entries(hit).filter(([key])=>key!=='value')):null;
+  return [k,[r.evidence?.[k]??null,location]];
+ }));
+ return JSON.stringify(stableRescanValue([r.source_page??null,locations]));
+}
+function buildRescanComparison(saved,proposed){
+ const old=saved.results||[],fresh=proposed.results||[];
+ function byId(rows){const map=new Map();for(const r of rows){if(!r.row_id||map.has(r.row_id))throw Error('Ambiguous or missing class row identity; saved results kept.');map.set(r.row_id,r);}return map;}
+ const oldIds=byId(old);byId(fresh);
+ const matched=new Map(),used=new Set();
+ // Prefer stable row IDs, but never match a different published fund/class.
+ for(const r of fresh){const prior=oldIds.get(r.row_id);if(prior&&rescanIdentity(prior)===rescanIdentity(r)){matched.set(r,prior);used.add(prior);}}
+ // A reporting-period change can change the row ID. Only pair unmatched exact
+ // identities when unique on both sides, with no fuzzy or positional matching.
+ function buckets(rows){const m=new Map();for(const r of rows){const k=rescanIdentity(r);if(!m.has(k))m.set(k,[]);m.get(k).push(r);}return m;}
+ const a=buckets(old.filter(r=>!used.has(r))),b=buckets(fresh.filter(r=>!matched.has(r)));
+ for(const [k,rows] of b){const candidates=a.get(k);if(rows.length===1&&candidates?.length===1){matched.set(rows[0],candidates[0]);used.add(candidates[0]);}}
+ const totals={same:0,changed:0,new:0,removed:0,evidence:0},groups=new Map();
+ for(const f of [...(proposed.funds||[]),...(saved.funds||[])])if(!groups.has(f.name))groups.set(f.name,{name:f.name,rows:[]});
+ function add(previous,next){
+  const row=next||previous,fields=previous&&next?RESCAN_METRICS.filter(k=>(previous[k]??null)!==(next[k]??null)):[];
+  const dateChanged=!!(previous&&next&&rescanDate(previous,saved)!==rescanDate(next,proposed));
+  const statusChanged=!!(previous&&next&&rescanStatus(previous)!==rescanStatus(next));
+  const evidenceChanged=!!(previous&&next&&rescanEvidence(previous,saved)!==rescanEvidence(next,proposed));
+  const status=!previous?'new':!next?'removed':fields.length||dateChanged||statusChanged?'changed':evidenceChanged?'evidence':'same';
+  totals[status]++;
+  if(!groups.has(row.fund_name))groups.set(row.fund_name,{name:row.fund_name,rows:[]});
+  groups.get(row.fund_name).rows.push({previous,next,fields,dateChanged,statusChanged,evidenceChanged,status});
+ }
+ for(const r of fresh)add(matched.get(r)||null,r);
+ for(const r of old)if(!used.has(r))add(r,null);
+ return {groups:[...groups.values()].filter(g=>g.rows.length),totals,total:Object.values(totals).reduce((n,v)=>n+v,0)};
+}
+function rescanValues(row,changedFields=[]){
+ if(!row)return '';
+ return RESCAN_METRICS.map(k=>`<span class="${changedFields.includes(k)?'rescan-value-changed':''}">${metricCell(row,k)}</span>`).join(' / ');
+}
+function updateRescanReplace(){
+ const review=st.rescanReview;
+ $('rescanReplace').disabled=!review||review.saving||(review.needsAck&&!$('rescanAcknowledge').checked);
+}
+function renderRescanReview(){
+ const review=st.rescanReview;if(!review)return;
+ const {comparison,saved,proposed}=review,root=$('rescanComparison');
+ const list=comparison.groups.map(g=>({name:g.name,rows:review.mode==='all'?g.rows:g.rows.filter(r=>r.status!=='same')})).filter(g=>g.rows.length);
+ const pages=Math.ceil(list.length/10);review.page=Math.max(0,Math.min(review.page,pages-1));
+ $('rescanPageLabel').textContent=pages?`${review.page+1}/${pages}`:'0/0';
+ $('rescanPrev').disabled=review.page===0;$('rescanNext').disabled=review.page>=pages-1;
+ $('rescanAll').setAttribute('aria-pressed',String(review.mode==='all'));$('rescanChanges').setAttribute('aria-pressed',String(review.mode==='changes'));
+ const labels={same:'Same',changed:'Changed',new:'New',removed:'Removed',evidence:'Evidence updated'};
+ root.replaceChildren();
+ for(const g of list.slice(review.page*10,review.page*10+10)){
+  const section=document.createElement('details');section.className='seg-group rescan-group';section.open=review.opened.has(g.name)||(!review.closed.has(g.name)&&(list.length<5||review.mode==='changes'));
+  section.addEventListener('toggle',()=>{if(section.open){review.opened.add(g.name);review.closed.delete(g.name);}else{review.opened.delete(g.name);review.closed.add(g.name);}});
+  const count=g.rows.filter(r=>r.status!=='same').length;
+  const summary=document.createElement('summary');summary.innerHTML=`<span class="rescan-fund-name">${esc(g.name)}</span><span class="seg-small">${g.rows.length} classes · ${count} update(s)</span>`;
+  const wrap=document.createElement('div');wrap.className='rescan-table-wrap';wrap.tabIndex=0;wrap.setAttribute('role','region');wrap.setAttribute('aria-label','Comparison for '+g.name);
+  const table=document.createElement('table');table.innerHTML='<thead><tr><th>Class / Series</th><th>Previous MER / TER / PTR</th><th>New MER / TER / PTR</th><th>Change</th></tr></thead>';
+  const body=document.createElement('tbody');
+  for(const item of g.rows){const {previous,next,status,fields,dateChanged,statusChanged,evidenceChanged}=item,r=next||previous,tr=document.createElement('tr');
+   const notes=[];if(dateChanged)notes.push(`Date: ${displayDate(rescanDate(previous,saved))} → ${displayDate(rescanDate(next,proposed))}`);
+   if(statusChanged)notes.push(`MER status: ${rescanStatus(previous)} → ${rescanStatus(next)}`);
+   if(evidenceChanged&&status!=='evidence')notes.push('Evidence updated');
+   tr.innerHTML=`<td>${esc(r.class_name)}${previous?.originalValues?'<small class="rescan-row-note">Saved value edited</small>':''}${(next||previous)?.report_date?`<small class="rescan-row-note">${esc(displayDate(r.report_date))}</small>`:''}</td><td>${previous?rescanValues(previous):'Not present'}</td><td>${next?rescanValues(next,fields):'Not extracted'}</td><td><span class="rescan-state rescan-state-${status}">${labels[status]}</span>${notes.map(n=>`<small class="rescan-row-note">${esc(n)}</small>`).join('')}</td>`;
+   body.appendChild(tr);
+  }
+  table.appendChild(body);wrap.appendChild(table);section.append(summary,wrap);root.appendChild(section);
+ }
+ if(!list.length){root.innerHTML='<div class="empty">No changes detected. All compared values and evidence are unchanged.</div>';}
+ root.scrollTop=0;
+}
+function openRescanReview(saved,proposed){
+ if(!proposed.results?.length)throw Error('No validated class records. Saved results kept.');
+ if(saved.fmc_key&&proposed.fmc_key&&saved.fmc_key!==proposed.fmc_key)throw Error('Issuer changed unexpectedly; saved results kept.');
+ const comparison=buildRescanComparison(saved,proposed),t=comparison.totals,warnings=proposed.warnings||[];
+ const removedFunds=(saved.funds||[]).filter(f=>!(proposed.funds||[]).some(p=>p.name===f.name));
+ st.rescanReview={saved,proposed,comparison,savedUpdated:saved.updated,mode:'all',page:0,opened:new Set(),closed:new Set(),saving:false,needsAck:!!(t.removed||removedFunds.length||warnings.length)};
+ $('rescanSummary').textContent=`Existing: ${saved.funds.length} funds / ${saved.results.length} rows; Proposed: ${proposed.funds.length} funds / ${proposed.results.length} rows. Replacement resets verification and manual corrections.`;
+ $('rescanCounts').innerHTML=[['Total rows',comparison.total],['Same',t.same],['Changed',t.changed],['New',t.new],['Removed',t.removed],['Evidence updated',t.evidence]].map(([name,value])=>`<div><small>${name}</small><b>${value}</b></div>`).join('');
+ $('rescanWarning').textContent=[t.removed?`${t.removed} saved class row(s) were not extracted and will be removed on replacement.`:'',removedFunds.length?`${removedFunds.length} saved fund group(s) are missing from the proposed scan.`:'',warnings.length?`${warnings.length} extraction/review note(s) require attention.`:''].filter(Boolean).join(' ');
+ $('rescanRisk').classList.toggle('hidden',!st.rescanReview.needsAck);$('rescanAcknowledge').checked=false;
+ $('rescanWarnings').classList.toggle('hidden',!warnings.length&&!removedFunds.length);$('rescanWarnings').open=false;
+ $('rescanWarningList').replaceChildren();for(const w of [...removedFunds.map(f=>'Missing fund: '+f.name),...warnings]){const li=document.createElement('li');li.textContent=String(w);$('rescanWarningList').appendChild(li);}
+ $('rescanError').textContent='';$('rescanError').classList.add('hidden');
+ renderRescanReview();updateRescanReplace();$('rescanDialog').showModal();
+}
 async function reScan(){
  const doc=st.active;if(!doc?.blob){notify('Original PDF not stored; re-upload the original to re-scan.');return;}
- $('rescan').disabled=true;notify('Re-scanning document…');
- try{const proposed=await processFile(doc.blob,{silent:true});st.rescanResult=proposed;
-  const old=new Map(doc.results.map(r=>[r.row_id,r]));let changes=0;
-  const diffs=proposed.results.filter(r=>{const prior=old.get(r.row_id);return !prior||['MER','TER','PTR'].some(k=>prior[k]!==r[k]);});changes=diffs.length;
-  $('rescanSummary').textContent=`Existing: ${doc.funds.length} funds / ${doc.results.length} rows; Proposed: ${proposed.funds.length} funds / ${proposed.results.length} rows. ${changes} changed or new class rows. Replacement resets verification and manual corrections.`;
-  $('rescanComparison').innerHTML='<table><thead><tr><th>Fund / class</th><th>Saved (MER / TER / PTR)</th><th>New (MER / TER / PTR)</th></tr></thead><tbody>'+diffs.slice(0,200).map(r=>{const o=old.get(r.row_id);return `<tr><td>${esc(r.fund_name)} · ${esc(r.class_name)}</td><td>${o?['MER','TER','PTR'].map(k=>fmt(o[k])).join(' / '):'Not present'}</td><td>${['MER','TER','PTR'].map(k=>fmt(r[k])).join(' / ')}</td></tr>`;}).join('')+'</tbody></table>';
-  $('rescanDialog').showModal();
- }catch(e){notify('Re-scan failed: '+e.message);}finally{$('rescan').disabled=false;}
+ if(st.processing||st.rescanReading||st.rescanReview)return;
+ const originalUpdated=doc.updated;st.rescanReading=true;$('rescan').disabled=true;notify('Re-scanning document…');
+ try{const proposed=await processFile(doc.blob,{silent:true});
+  if(st.active!==doc||doc.updated!==originalUpdated||st.processing)throw Error('Active document changed during re-scan. Open it and re-scan again.');
+  if(proposed.hash!==doc.hash)throw Error('Original PDF identity does not match the saved document.');
+  openRescanReview(doc,proposed);notify('Re-scan complete. Review the results before replacing saved data.');
+ }catch(e){st.rescanReview=null;notify('Re-scan failed: '+e.message);}finally{st.rescanReading=false;$('rescan').disabled=false;}
+}
+async function replaceRescan(){
+ const review=st.rescanReview;if(!review||review.saving||(review.needsAck&&!$('rescanAcknowledge').checked))return;
+ const {saved,proposed}=review;if(st.active!==saved||saved.updated!==review.savedUpdated){notify('Active document changed; re-scan again.');$('rescanDialog').close();return;}
+ review.saving=true;updateRescanReplace();$('rescanCancel').disabled=$('rescanClose').disabled=true;
+ try{
+  const latest=await STORE.get(saved.hash);
+  if(!latest||latest.updated!==review.savedUpdated)throw Error('Saved document changed since review; cancel and re-scan again.');
+  // Do not mutate the saved object until persistence succeeds.
+  const replacement={...saved,...proposed,hash:saved.hash,filename:saved.filename,blob:saved.blob,verified:false,extracted:Date.now()};
+  await STORE.put(replacement);$('rescanDialog').close();st.rescanReview=null;
+  await reloadDocs();await activate(replacement);notify('Re-scan replacement saved; verification reset.');
+ }catch(e){
+  if(st.rescanReview===review){$('rescanError').textContent='Replacement failed; saved results kept: '+e.message;$('rescanError').classList.remove('hidden');}
+  else notify('Replacement saved, but refreshing the view failed: '+e.message);
+ }finally{review.saving=false;$('rescanCancel').disabled=$('rescanClose').disabled=false;updateRescanReplace();}
+}
+function bindRescan(){
+ $('rescan').addEventListener('click',reScan);
+ $('rescanCancel').onclick=$('rescanClose').onclick=()=>{if(!st.rescanReview?.saving)$('rescanDialog').close();};
+ $('rescanDialog').addEventListener('cancel',e=>{if(st.rescanReview?.saving)e.preventDefault();});
+ $('rescanDialog').addEventListener('close',()=>{st.rescanReview=null;$('rescanComparison').replaceChildren();});
+ for(const [id,mode] of [['rescanAll','all'],['rescanChanges','changes']])$(id).onclick=()=>{const r=st.rescanReview;if(r){r.mode=mode;r.page=0;r.opened.clear();r.closed.clear();renderRescanReview();}};
+ $('rescanPrev').onclick=()=>{if(st.rescanReview){st.rescanReview.page--;renderRescanReview();}};
+ $('rescanNext').onclick=()=>{if(st.rescanReview){st.rescanReview.page++;renderRescanReview();}};
+ $('rescanAcknowledge').addEventListener('change',updateRescanReplace);
+ $('rescanReplace').addEventListener('click',replaceRescan);
 }
 async function backup(){const json=JSON.stringify({format:'segregated-browser-v1',created:new Date().toISOString(),documents:st.docs.map(STORE.slim)},null,2);download(new Blob([json],{type:'application/json'}),'segregated_results_backup.json')}
 async function importBackup(file){const raw=JSON.parse(await file.text());if(raw.format!=='segregated-browser-v1'||!Array.isArray(raw.documents))throw Error('Unsupported backup format');let count=0;
@@ -444,6 +711,16 @@ function bind(){
  $('pdf').addEventListener('change',e=>pick(e.target.files));$('extract').addEventListener('click',runBatch);
  $('cancelBatch').addEventListener('click',()=>{st.cancel=true;notify('Cancellation requested: current PDF will finish safely.');});
  $('clearBatch').addEventListener('click',()=>pick([]));
+ const queueToggle=$('toggleBatchList'),queueContent=$('batchContent');
+ if(queueToggle&&queueContent){
+  queueToggle.addEventListener('click',()=>{
+   const collapsed=!queueContent.hidden;
+   queueContent.hidden=collapsed;
+   queueContent.closest('.batch-panel').classList.toggle('is-collapsed',collapsed);
+   queueToggle.textContent=collapsed?'Show PDF List':'Hide PDF List';
+   queueToggle.setAttribute('aria-expanded',String(!collapsed));
+  });
+ }
  $('batchList').addEventListener('click',e=>{const b=e.target.closest('button[data-queue-index]');if(!b)return;openQueuedPdf(Number(b.dataset.queueIndex)).catch(err=>notify('Could not open selected PDF: '+err.message));});
  $('filterNeededBtn').addEventListener('click',()=>{$('neededFilterInput').value=st.neededFilter.input||'';$('neededFilterDialog').showModal();});
   $('uploadFilteredBtn').addEventListener('click',()=>{$('filteredListFile').click();});
@@ -460,7 +737,7 @@ function bind(){
  $('neededFilterClearList').addEventListener('click',()=>{$('neededFilterInput').value='';st.neededFilter.input='';notify('Pasted list cleared. Use Clear Filter to restore the original extraction results.');});
  $('neededFilterClose').onclick=$('neededFilterCloseBottom').onclick=()=>$('neededFilterDialog').close();
  $('clearNeededFilter').addEventListener('click',()=>clearNeededFilter().catch(err=>notify('Could not clear filter: '+err.message)));
- $('exportFiltered').addEventListener('click',exportFiltered);
+
  $('removeFromList').addEventListener('click',removeActiveFromList);
  for(const e of ['dragenter','dragover'])$('uploadZone').addEventListener(e,ev=>{ev.preventDefault();ev.dataTransfer.dropEffect='copy';});
  $('uploadZone').addEventListener('drop',ev=>{ev.preventDefault();pick(ev.dataTransfer.files);});
@@ -480,11 +757,9 @@ function bind(){
  $('editClose').onclick=$('editCancel').onclick=()=>$('editDialog').close();
  $('editForm').addEventListener('submit',e=>{e.preventDefault();saveEdit().catch(err=>notify('Edit failed: '+err.message));});
  $('verify').addEventListener('click',async()=>{if(!st.active)return;st.active.verified=!st.active.verified;await STORE.put(st.active);await reloadDocs();$('verify').textContent=st.active.verified?'✓ Verified · Mark unverified':'Mark document as verified';$('docNotes').textContent=$('docNotes').textContent.replace(/Unverified|Verified/,st.active.verified?'Verified':'Unverified');notify('Verification status updated.');});
- $('rescan').addEventListener('click',reScan);$('rescanCancel').onclick=$('rescanClose').onclick=()=>$('rescanDialog').close();
- $('rescanReplace').addEventListener('click',async()=>{if(!st.active||!st.rescanResult)return;const old=st.active,proposed=st.rescanResult;
-  Object.assign(old,proposed,{hash:old.hash,blob:old.blob,verified:false,extracted:Date.now()});await STORE.put(old);await reloadDocs();$('rescanDialog').close();await activate(old);notify('Re-scan replacement saved; verification reset.');});
- for(const type of ['Selected','Document','Listed','Saved'])$('export'+type).addEventListener('click',()=>exportScope(type.toLowerCase()));
- $('history').addEventListener('click',async e=>{const b=e.target.closest('[data-open]');if(!b)return;const doc=st.docs.find(d=>d.hash===b.dataset.open);if(doc)await activate(doc);});
+ bindRescan();
+ bindDownloadMenus();
+ $('history').addEventListener('click',e=>{const b=e.target.closest('button[data-open]');if(!b)return;toggleRecentDocument(b.dataset.open).catch(err=>notify('Could not open selected document: '+err.message));});
  const doOpen=async hash=>{const doc=st.docs.find(d=>d.hash===hash);if(doc){await STORE.addToWorkspace(hash);await reloadDocs();await activate(doc);}};
  $('historyRows').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
   if(b.dataset.open)doOpen(b.dataset.open);
