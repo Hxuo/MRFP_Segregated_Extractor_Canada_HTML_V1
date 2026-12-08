@@ -9,9 +9,171 @@
    The MER source is the separate
    Ongoing fund expenses table; printed TER there means TRADING expense ratio,
    never Total Expense Ratio. Preserve the insurer, not the underlying manager. */
+/* Website-printed GIF Fund Facts: native text only. The HTML print text order
+   is cell-major; validate geometry as well as ordered labels. No class/family
+   whitelist, fixed class count, fixed page number or fund-name exceptions. */
+function sunGifRoute(){
+ const issuer='Sun Life Assurance Company of Canada', clean=i=>UTIL.clean(i?.str),
+  list=p=>(p?.items||[]).filter(i=>clean(i)), one=a=>a.length===1?a[0]:null,
+  join=a=>UTIL.clean(a.map(clean).join(' ')), right=i=>i.x+i.w,
+  near=(a,b,t=2)=>Math.abs(a.y-b.y)<=t,
+  missing=s=>/^(?:N\/A|NA|[-–—−]|Nil|not available)$/i.test(s),
+  numeric=s=>/^\d+(?:,\d{3})*(?:\.\d+)?$/.test(s)?Number(s.replace(/,/g,'')):null,
+  date=s=>{const m=s.match(/^(January|February|March|April|May|June|July|August|September|October|November|December) (\d{1,2}),? (20\d{2})$/i);
+   if(!m)return null;const month=['january','february','march','april','may','june','july','august','september','october','november','december'].indexOf(m[1].toLowerCase());
+   const d=new Date(Date.UTC(+m[3],month,+m[2]));return d.getUTCMonth()===month?d.toISOString().slice(0,10):null;},
+  box=a=>({left:Math.min(...a.map(i=>i.x)),right:Math.max(...a.map(right)),top:Math.max(...a.map(i=>i.y)),bottom:Math.min(...a.map(i=>i.y))}),
+  evidence=(p,i,kind,scope,blank=false)=>({page:p.page,source:clean(i),sourceText:clean(i),box:UTIL.box(i),kind,scope,isMissing:blank});
+ function candidate(p){
+  const a=list(p),i=a.findIndex(v=>clean(v)===issuer);
+  // Require a cover issuer, Fund Facts and the website-print signature in the
+  // header, not an occurrence of an insurer/manager in holdings or footnotes.
+  return i>=0&&i<3&&clean(a[i+1])==='FUND FACTS'&&a[i].y>a[i+1].y&&
+   a.slice(i+2,i+12).some(v=>/^sunlifegifs\.ca\/fundfacts\/?$/i.test(clean(v)));
+ }
+ function cover(p){
+  if(!candidate(p))return null;const a=list(p),i=a.findIndex(v=>clean(v)===issuer),
+   quick=one(a.filter(v=>clean(v)==='Quick facts'));
+  const d=a.findIndex((v,j)=>j>i+2&&j<i+12&&date(clean(v)));
+  const family=clean(a[i+2]), title=a.slice(i+3,d), name=join(title);
+  if(!quick||d<i+4||!family||!name.startsWith(family+' ')||
+   !title.every((v,j)=>v.y<(j?title[j-1]:a[i+2]).y&&Math.abs(v.x-a[i].x)<5)||
+   a[d].y>=title.at(-1).y||quick.y>=a[d].y)return null;
+  return {family,name,publicationDate:date(clean(a[d])),quick};
+ }
+ // Read consecutive wrapped heading cells in source order. Match the complete
+ // heading, never a loose MER/TER substring in explanatory text.
+ function headers(a,patterns){
+  let at=0;const groups=[];
+  for(const re of patterns){let g=[];while(at<a.length&&g.length<5){g.push(a[at++]);if(re.test(join(g)))break;}
+   if(!re.test(join(g)))return null;groups.push(g);}
+  const bounds=groups.map(box);
+  if(bounds.some((b,j)=>j&&(b.left<bounds[j-1].right-2||Math.abs(b.top-bounds[0].top)>15)))return null;
+  return {bounds,rest:a.slice(at)};
+ }
+ const summaryHeads=[/^Date fund created$/i,/^Date series available$/i,/^Total value of the fund$/i,/^Total value on$/i,/^Fund manager$/i,/^Fund sub-\s*advisor$/i,/^Portfolio turnover rate$/i];
+ const quickHeads=[/^(?:Guarantee Series - )?Sales charge option$/i,/^Minimum investment$/i,/^Management expense ratio\s*\(MER\)\s*\(%\)$/i,/^Net asset value per unit$/i,/^Number of units outstanding$/i];
+ function quickTable(p,h){
+  const a=list(p),start=a.indexOf(h.quick),end=a.findIndex((v,j)=>j>start&&clean(v)==='What does the fund invest in?');
+  if(end<0)throw Error('Quick facts boundary missing');
+  const b=a.slice(start+1,end),split=b.findIndex(v=>/^(?:Guarantee Series - Sales charge|Sales charge)(?: option)?$/i.test(clean(v)));
+  if(split<0)throw Error('Quick facts class heading missing');
+  const summary=headers(b.slice(0,split),summaryHeads),classes=headers(b.slice(split),quickHeads);
+  if(!summary||!classes)throw Error('unsupported Quick facts header/column arrangement');
+  const sb=summary.bounds,cb=classes.bounds;
+  const s=summary.rest;
+  if(!s.length||s.some(v=>v.y>=Math.min(...sb.map(b=>b.bottom))||v.y<=Math.max(...cb.map(b=>b.top))))throw Error('summary row geometry');
+  // Summary cells are left aligned, headings centered. Use the gap between
+  // preceding header and following header to bound the cell start, then require
+  // the date/turnover cell to have the expected content and be unique.
+  const ds=one(s.filter(v=>v.x>=sb[2].right-8&&v.x<sb[4].left-10&&/^(?:January|February|March|April|May|June|July|August|September|October|November|December)\b/i.test(clean(v))));
+  const dc=ds?s.filter(v=>Math.abs(v.x-ds.x)<2):[];
+  const d=date(join(dc));if(!d||d>h.publicationDate)throw Error('financial reference date not verified');
+  const pc=s.filter(v=>v.x>=sb[5].right-8&&v.x<=sb[6].right+3);
+  const ptr=one(pc);if(!ptr||!(missing(clean(ptr))||/^\d+(?:\.\d+)?\s*%$/.test(clean(ptr))))throw Error('PTR column/cell not verified');
+  // Each row consists of a nonempty, arbitrary published label, then four
+  // same-baseline financial cells. Wrapped label lines surround that baseline.
+  const rows=new Map(),invalid=new Set();let rest=classes.rest.slice(),lastY=Infinity;
+  while(rest.length){
+   const k=rest.findIndex(v=>v.x>=cb[0].right-3); // minimum investment column
+   if(k<1||rest.length<k+4)throw Error('Quick facts row/cell mapping incomplete');
+   const label=rest.slice(0,k),cells=rest.slice(k,k+4),name=join(label),[min,mer,nav,uos]=cells;
+   rest=rest.slice(k+4);
+   if(rows.has(name)||invalid.has(name))throw Error('duplicate Quick facts class '+name);
+   const geom=label.every(v=>right(v)<=min.x+1&&Math.abs(v.y-min.y)<=Math.max(8,label.length*6))&&
+    cells.every((v,j)=>near(v,min)&&v.x>=cb[j].right-8&&v.x<=cb[j+1].right+2&&(!j||v.x>right(cells[j-1])))&&
+    min.y<lastY-3&&min.y<Math.min(...cb.map(b=>b.bottom));
+   lastY=min.y;
+   if(!geom){invalid.add(name);continue;}
+   const money=v=>/^\$\d+(?:,\d{3})*(?:\.\d+)?$/.test(clean(v));
+   const mv=numeric(clean(mer)),uv=numeric(clean(uos)),unavailable=missing(clean(mer))&&missing(clean(nav))&&missing(clean(uos));
+   if(!(unavailable||(mv!==null&&uv!==null&&money(nav)&&money(min)))){invalid.add(name);continue;}
+   rows.set(name,{mer,uos,unavailable,value:mv});
+  }
+  if(!rows.size&&!invalid.size)throw Error('no Quick facts classes');
+  return {date:d,ptr,rows,invalid};
+ }
+ function ongoing(section,h){
+  const candidates=section.flatMap(p=>list(p).filter(v=>clean(v)==='Ongoing fund expenses').map(v=>({p,v})));
+  const c=one(candidates);if(!c)throw Error('missing/ambiguous Ongoing fund expenses');
+  const {p,v}=c,a=list(p),start=a.indexOf(v),end=a.findIndex((i,j)=>j>start&&clean(i)==='Trailing commission');
+  if(end<0)throw Error('Ongoing fund expenses boundary missing or split');
+  const b=a.slice(start+1,end),head=b.findIndex(i=>/^Guarantee series$/i.test(clean(i)));
+  if(head<0||!(/Trading Expense Ratio\s*\(TER\)/i.test(join(b.slice(0,head)))))throw Error('ongoing expense heading/definition not verified');
+  const hd=headers(b.slice(head),[/^Guarantee series$/i,/^MER\s*\(%\)$/i]);
+  if(!hd)throw Error('unsupported Ongoing fund expenses columns');
+  const rows=new Map(),invalid=new Set();let rest=hd.rest.slice(),lastY=Infinity;
+  while(rest.length){
+   const k=rest.findIndex(i=>i.x>=hd.bounds[1].left-3);
+   if(k<1)throw Error('ongoing class/metric mapping incomplete');
+   const label=rest.slice(0,k),mer=rest[k],name=join(label);rest=rest.slice(k+1);
+   if(rows.has(name)||invalid.has(name))throw Error('duplicate ongoing class '+name);
+   const valid=label.every(i=>right(i)<=mer.x+1&&Math.abs(i.y-mer.y)<=Math.max(8,label.length*6))&&
+    Math.abs(mer.x-hd.bounds[1].left)<=4&&mer.y<lastY-3&&mer.y<hd.bounds[1].bottom;
+   lastY=mer.y;const value=numeric(clean(mer));
+   if(!valid||(value===null&&!missing(clean(mer)))){invalid.add(name);continue;}
+   rows.set(name,{mer,value,unavailable:value===null});
+  }
+  return {p,rows,invalid};
+ }
+ function verifyContinuation(section,h){
+  // Browser page counters, when printed, must be complete and in order.
+  const counters=section.map(p=>one(list(p).filter(i=>/^\d+\/\d+$/.test(clean(i))&&i.y<35&&i.x>p.width*.8)));
+  if(counters.some(Boolean)&&!counters.every((i,j)=>i&&clean(i)===`${j+1}/${section.length}`))throw Error('continuation page numbering mismatch');
+  // The website repeats the full fund name in the annual performance table.
+  // Verify each title cell against the cover, not an arbitrary holdings name.
+  let count=0;
+  for(const p of section){const a=list(p);for(let j=0;j<a.length;j++){
+   if(!/^20\d{2}$/.test(clean(a[j]))||!a[j+1]||!a[j+2]||!near(a[j],a[j+1])||!near(a[j],a[j+2])||a[j+1].x<=a[j].x||a[j+2].x<=a[j+1].x||!/^[-+]?\d+(?:\.\d+)?$/.test(clean(a[j+2])))continue;
+   // Limit to rows in the performance table by heading in same page.
+   if(!a.slice(0,j).some(i=>clean(i)==='Fund Name'))continue;
+   if(clean(a[j+1])!==h.name)throw Error('continuation performance fund title mismatch');count++;
+  }}
+  // No history is possible for newly launched funds. Do not require a return
+  // table, but require page-counter continuity in that case.
+  if(!count&&!counters.every(Boolean))throw Error('continuation identity not verified');
+ }
+ function extract(index){
+  const warnings=[],funds=[],results=[],seen=new Set(),covers=index.map((p,i)=>candidate(p)?i:-1).filter(i=>i>=0);
+  for(let n=0;n<covers.length;n++){
+   const section=index.slice(covers[n],covers[n+1]??index.length),p=section[0];let h;
+   try{
+    h=cover(p);if(!h)throw Error('cover/title identity failure');verifyContinuation(section,h);
+    const q=quickTable(p,h),o=ongoing(section,h),f={name:h.name,productFamily:h.family,startPage:p.page,endPage:section.at(-1).page,
+     tablePages:[p.page],documentType:'Fund Facts',report_date:q.date,publicationDate:h.publicationDate,
+     secondaryCheck:{status:'matched',validated:0,mismatches:0,unavailableClasses:[]}};funds.push(f);
+    const terms=section.map(v=>v.text||'').join(' '),estimateMention=/estimat/i.test(terms);
+    // No qualifying estimate wording occurs in supplied GIF samples. Unknown
+    // estimate disclosures are flagged for review; never infer from UOS/age.
+    const all=new Set([...q.rows.keys(),...o.rows.keys(),...q.invalid,...o.invalid]);
+    for(const cls of all){
+     const before=q.rows.get(cls),after=o.rows.get(cls),id=UTIL.key(h.family+' / '+h.name,cls,q.date);
+     if(before?.unavailable&&after?.unavailable){f.secondaryCheck.unavailableClasses.push(cls);continue;}
+     if(!before||!after||before.unavailable||after.unavailable||before.value!==after.value||seen.has(id)){
+      f.secondaryCheck.mismatches++;warnings.push(`${h.name} / ${cls}: class/row or cross-page MER validation failed`);continue;}
+     seen.add(id);f.secondaryCheck.validated++;
+     const ptr=missing(clean(q.ptr))?null:numeric(clean(q.ptr).replace(/\s*%$/,''));
+     if(estimateMention)warnings.push(`${h.name} / ${cls}: estimate wording present; MER estimate scope unverified`);
+     results.push({row_id:id,fund_name:h.name,class_name:cls,report_date:q.date,year:+q.date.slice(0,4),MER:before.value,TER:null,PTR:ptr,
+      metricStatus:{MER:estimateMention?'unverified':'not estimated'},evidence:{MER:{...evidence(p,before.mer,'sun-life-gif-quick-facts-mer','class'),
+       crossCheck:evidence(o.p,after.mer,'sun-life-gif-ongoing-fund-expenses-mer','class')},TER:null,
+       PTR:evidence(p,q.ptr,'sun-life-gif-quick-facts-portfolio-turnover','fund-level',ptr===null)},
+      source_page:p.page,ptr_scope:'fund-level',document_type:'Fund Facts',confidence:'source-column-and-cross-page-mer-validated',verified:false});
+    }
+    if(f.secondaryCheck.mismatches)f.secondaryCheck.status='mismatch';
+   }catch(e){warnings.push(`${h?.name||'Sun Life GIF page '+p.page}: ${e.message}`);}
+  }
+  if(!results.length)throw Error('Sun Life GIF: no validated MER class rows. '+warnings.join('; '));
+  return {issuer,document_type:'Fund Facts',report_date:results[0].report_date,year:results[0].year,funds,results,warnings};
+ }
+ return {candidate,extract};
+}
+const SUN_GIF=sunGifRoute();
+
 registerFMC({
  key:'sun_life',name:'Sun Life Assurance Company of Canada',
  detect(index){
+  if(index.some(SUN_GIF.candidate))return true;
   const text=index.map(p=>p.text||'').join(' ');
   return /Sun Life Assurance Company of Canada/i.test(text)&&
    (/Sun\s*Wise\s+[A-Z][A-Za-z0-9 ]{0,50}\s+Segregated Funds/i.test(text)||
@@ -77,6 +239,26 @@ registerFMC({
    if(!m||!months[m[1].toLowerCase()])return null;
    return {issuer:lines[0],family,name:lines[2],date:`${m[3]}-${months[m[1].toLowerCase()]}-${m[2].padStart(2,'0')}`};
   };
+  // Separate verified GIF and legacy covers in a combined PDF without
+  // changing any legacy table extraction. Normal single-family input follows
+  // the original route unchanged.
+  if(index.some(SUN_GIF.candidate)){
+   const boundaries=index.map((p,i)=>({i,gif:SUN_GIF.candidate(p),legacy:!!header(p)&&items(p).some(v=>/^Quick facts:$/i.test(str(v)))})).filter(b=>b.gif||b.legacy);
+   if(boundaries[0]?.i!==0)throw Error('Sun Life: unverified pages before first fund cover');
+   if(boundaries.every(b=>b.gif))return SUN_GIF.extract(index);
+   const groups=[];
+   for(const b of boundaries)if(!groups.length||groups.at(-1).gif!==b.gif)groups.push(b);
+   const merged={issuer:'Sun Life Assurance Company of Canada',document_type:'Fund Facts',funds:[],results:[],warnings:[]},keys=new Set();
+   for(let j=0;j<groups.length;j++){
+    const g=groups[j],part=index.slice(g.i,groups[j+1]?.i??index.length);
+    try{const out=g.gif?SUN_GIF.extract(part):this.extract(part);
+     merged.funds.push(...out.funds);merged.warnings.push(...out.warnings);
+     for(const r of out.results){if(keys.has(r.row_id)){merged.warnings.push(`${r.fund_name} / ${r.class_name}: duplicate class identity`);continue;}keys.add(r.row_id);merged.results.push(r);}
+    }catch(e){merged.warnings.push(`Sun Life pages ${part[0].page}–${part.at(-1).page}: ${e.message}`);}
+   }
+   if(!merged.results.length)throw Error('Sun Life: no validated MER class rows. '+merged.warnings.join('; '));
+   merged.report_date=merged.results[0].report_date;merged.year=merged.results[0].year;return merged;
+  }
   const labels=family=>family==='elite'?['Class A','Class B','Class C']:
    family==='i'?['Basic','Full']:family==='ii'?['Full 2001','Combined 2001','Basic 2001','Full','Combined','Basic']:
    family==='essential2'?['Investment','Estate','Income (SL Only)']:
