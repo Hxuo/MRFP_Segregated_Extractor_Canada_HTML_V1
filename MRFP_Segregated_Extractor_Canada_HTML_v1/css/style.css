@@ -464,11 +464,12 @@ html[data-theme="dark"] #historyPage .history-actions .restore-saved:not(:disabl
 .evidence-sheet{position:relative;flex:0 0 auto;background:#fff;box-shadow:0 2px 10px #2345;overflow:hidden;scroll-margin-top:10px}
 .evidence-canvas{position:absolute;top:0;left:0;display:block}
 .sheet-number{position:absolute;top:7px;right:7px;background:#edf3f8cc;border-radius:4px;color:#3a5567;font-size:10px;padding:2px 5px;z-index:1;pointer-events:none}
-.evidence-layer{position:absolute;inset:0;pointer-events:none;z-index:2}
-/* Evidence overlays are outline-only: the PDF's original black text stays readable. */
-.pdf-evidence-mark{position:absolute;box-sizing:border-box;background:transparent;border:1.5px solid rgba(209,145,0,.9);box-shadow:0 0 0 1px rgba(255,255,255,.55);border-radius:2px;pointer-events:none}
-/* Search focus uses a stronger orange outline without painting over PDF glyphs. */
-.pdf-evidence-mark.is-focused{background:transparent;border:2px solid #d97706;box-shadow:0 0 0 1px rgba(255,255,255,.85);border-radius:2px}
+/* Blend the overlay layer with the original PDF canvas so black glyphs remain black. */
+.evidence-layer{position:absolute;inset:0;pointer-events:none;z-index:2;mix-blend-mode:multiply}
+/* Default source evidence: gold outline, no fill. */
+.pdf-evidence-mark{position:absolute;box-sizing:border-box;background:transparent;border:1px solid #C9A54E;box-shadow:none;border-radius:2px;pointer-events:none}
+/* Search focus: yellow fill, no border; original PDF glyphs remain visible. */
+.pdf-evidence-mark.is-focused{background:#FFE082;border:0;box-shadow:none;border-radius:2px}
 .result-actions{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
 .result-actions .locate{width:32px;height:32px;display:inline-flex;align-items:center;justify-content:center;padding:5px}
 .result-actions .edit{min-height:32px}
@@ -680,3 +681,204 @@ html[data-theme="dark"] .filtered-upload-error{background:#421f24;color:#ffb9bd;
  .seg-status-pager-row #docNotes{flex:1 1 100%}
  .seg-status-pager-row #resultPager{flex:0 0 auto;min-width:94px;margin-left:auto}
 }
+
+/* Results toolbar and LCORE loader: scoped additions, inherit the navy Segregated theme. */
+#extractPage .seg-results-toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:1px 0 14px;position:relative;z-index:8}
+#extractPage .seg-results-toolbar>button,#extractPage .seg-dropdown-toggle{font-size:12px;min-height:36px;padding:8px 11px;white-space:nowrap;border-radius:7px}
+#extractPage .seg-dropdown{position:relative;min-width:0}
+#extractPage .seg-dropdown-toggle span{font-size:11px;margin-left:5px}
+/* Reference palette: both filter actions and both download triggers share the same soft-blue style. */
+#extractPage .seg-results-toolbar>button.seg-primary-btn,#extractPage .seg-results-toolbar button.seg-dropdown-toggle{background:#e7eff6;border:1px solid #e7eff6;color:#254b67;font-weight:600;box-shadow:none;transition:background-color .12s,border-color .12s}
+#extractPage .seg-results-toolbar>button.seg-primary-btn:hover:not(:disabled),#extractPage .seg-results-toolbar button.seg-dropdown-toggle:hover:not(:disabled){background:#d3e5f3;border-color:#d3e5f3;color:#254b67}
+#extractPage .seg-results-toolbar>button.seg-primary-btn:active:not(:disabled),#extractPage .seg-results-toolbar button.seg-dropdown-toggle:active:not(:disabled),#extractPage .seg-dropdown-toggle[aria-expanded="true"],body:has(#neededFilterDialog[open]) #filterNeededBtn,body:has(#filteredUploadDialog[open]) #uploadFilteredBtn{background:#d3e5f3;border-color:#d3e5f3;color:#254b67}
+#extractPage .seg-results-toolbar>button.seg-primary-btn:focus-visible,#extractPage .seg-results-toolbar button.seg-dropdown-toggle:focus-visible{outline:2px solid #2775ad;outline-offset:2px}
+#extractPage .seg-dropdown-toggle[aria-expanded="true"] span{display:inline-block;transform:rotate(180deg)}
+#extractPage .seg-dropdown-panel{position:absolute;top:calc(100% + 5px);left:auto;right:0;min-width:225px;max-width:min(340px,calc(100vw - 36px));padding:8px;background:var(--v4-card,#fff);border:1px solid var(--v4-border,#d6dde5);border-radius:10px;box-shadow:0 13px 30px #0e36502b;z-index:25}
+#extractPage .seg-dropdown-panel>button:not(#downloadLcoreNow){color:var(--v4-text,#1a3046);text-align:left;width:100%;display:block;background:transparent;font-weight:500;min-height:34px;padding:9px 10px;border-radius:5px;font-size:12px}
+#extractPage .seg-dropdown-panel>button:not(#downloadLcoreNow):hover,#extractPage .seg-dropdown-panel>button:not(#downloadLcoreNow):focus-visible{background:#d3e5f3;color:#254b67}
+#extractPage .seg-dropdown-panel>button:not(#downloadLcoreNow):disabled{background:transparent;color:#a1acb6;opacity:1;cursor:not-allowed}
+#extractPage .seg-dropdown-heading{font-size:10px;font-weight:700;letter-spacing:.035em;color:var(--v4-muted,#667681);padding:4px 9px 7px}
+#extractPage .seg-visually-hidden{position:absolute!important;left:-10000px!important;width:1px!important;height:1px!important;overflow:hidden!important;opacity:0!important}
+#extractPage .seg-lcore-panel{min-width:min(295px,calc(100vw - 36px));display:flex;flex-direction:column;gap:5px;padding:11px}
+#extractPage .seg-lcore-panel.hidden{display:none}
+#extractPage .seg-lcore-panel label{font-size:12px;font-weight:700;color:var(--v4-muted,#506579)}
+#extractPage .seg-lcore-panel .seg-dropdown-heading{padding:4px 4px 5px;font-size:10px}
+#extractPage .seg-lcore-scope-list{display:flex;flex-direction:column;gap:1px;margin:0 0 7px}
+#extractPage .seg-lcore-scope-list label{display:flex;align-items:center;gap:9px;min-height:32px;padding:5px 3px;border-radius:5px;font-size:12px;font-weight:400;color:#254b67;cursor:pointer}
+#extractPage .seg-lcore-scope-list label:hover:not(:has(input:disabled)){background:#e7eff6}
+#extractPage .seg-lcore-scope-list input{accent-color:#126ca2;margin:0;flex:0 0 auto}
+#extractPage .seg-lcore-scope-list label:has(input:disabled){color:#a5adb6;cursor:not-allowed}
+#extractPage .seg-lcore-scope-list input:focus-visible{outline:2px solid #2775ad;outline-offset:2px}
+#extractPage .seg-lcore-panel .seg-format-heading{margin-top:1px}
+#extractPage .seg-lcore-panel select{padding:8px;min-height:35px;width:100%;max-width:100%;border:1px solid var(--v4-border,#cbd7e4);border-radius:6px;background:var(--v4-card,#fff);color:var(--v4-text,#1a3046);font-size:12px}
+#extractPage .seg-lcore-panel #downloadLcoreNow{margin-top:7px;width:100%;min-height:37px;background:#0a5b96;color:#fff;border-color:#0a5b96}
+#extractPage .seg-lcore-panel #downloadLcoreNow:hover:not(:disabled){background:#084a7a;border-color:#084a7a}
+#extractPage .seg-lcore-panel .seg-lcore-summary{margin:2px 2px 0;font-size:10px;line-height:1.4;color:var(--v4-muted,#697d8c)}
+html[data-theme="dark"] #extractPage .seg-lcore-scope-list label{color:var(--v4-text)}
+html[data-theme="dark"] #extractPage .seg-lcore-scope-list label:has(input:disabled){color:var(--v4-muted)}
+#extractPage .seg-filter-actions-row{display:flex;gap:7px;margin:-6px 0 6px}
+#extractPage .seg-results-label{margin-top:12px;margin-bottom:12px}
+.seg-lcore-validation-dialog{width:min(760px,calc(100vw - 32px));max-width:760px;max-height:85vh}
+.seg-lcore-validation-dialog .dialog-head{align-items:start}
+.seg-lcore-progress{margin:12px 0;padding:10px 12px;background:var(--v4-soft,#edf5fc);border:1px solid var(--v4-border,#dbe4ed);border-radius:8px;font-size:12px;font-weight:600}
+.seg-lcore-issues{max-height:min(48vh,440px);overflow:auto;display:flex;flex-direction:column;gap:10px;padding:2px 3px}
+.seg-lcore-issue{padding:12px;background:var(--v4-card,#fff);border:1px solid var(--v4-border,#cbd7e4);border-radius:8px}
+.seg-lcore-issue strong{font-size:13px;display:block;margin-bottom:4px}
+.seg-lcore-issue p{margin:3px 0 8px;font-size:12px;color:var(--v4-muted,#506579);overflow-wrap:anywhere}
+.seg-lcore-issue label{font-size:12px;font-weight:600;display:block}
+.seg-lcore-issue select{margin-top:5px;width:100%;max-width:100%;padding:9px;border-radius:6px;border:1px solid var(--v4-border,#cbd7e4);background:var(--v4-card,#fff);color:var(--v4-text,#123)}
+.seg-lcore-error{color:#9b2e2e;background:#fff4f1;padding:9px;border-radius:6px;font-size:12px}
+@media(max-width:720px){#extractPage .seg-results-toolbar{align-items:stretch}#extractPage .seg-results-toolbar>button,#extractPage .seg-dropdown{flex:1 1 185px}#extractPage .seg-dropdown-toggle{width:100%}#extractPage .seg-dropdown-panel{min-width:100%;left:0}#extractPage .seg-lcore-panel{min-width:240px}.seg-lcore-validation-dialog{max-height:90vh}}
+
+/* Collapsible upload queue and elevated source viewer (UI only). */
+#extractPage .batch-panel-title{flex-wrap:wrap;margin-bottom:0;gap:8px 15px}
+#extractPage .batch-heading{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;min-width:0}
+#extractPage #clearBatch{margin-left:auto;flex-shrink:0}
+#extractPage #toggleBatchList{white-space:nowrap}
+#extractPage .batch-content p{color:var(--v4-muted);font-size:12px;margin:5px 0 11px}
+#extractPage .batch-content[hidden]{display:none!important}
+#extractPage .batch-panel.is-collapsed{padding-top:9px;padding-bottom:9px}
+#extractPage .pane.right{--viewer-card:#FFFFFF;--viewer-border:#D6E3EC;--viewer-toolbar:#F7FAFC;--viewer-divider:#DFE8EF;--viewer-shadow:0 8px 20px rgba(16,67,104,.10);background:#EEF4F8;border-radius:14px}
+/* Elevate the entire viewer, including its heading, without changing layout dimensions. */
+#extractPage .pane.right{position:relative;isolation:isolate}
+#extractPage .pane.right::before{content:"";position:absolute;inset:8px;z-index:-1;pointer-events:none;background:var(--viewer-card);border:1px solid var(--viewer-border);border-radius:12px;box-shadow:var(--viewer-shadow)}
+#extractPage .pane.right :is(.pdf-evidence,#viewer,.pdf-unavailable){background:var(--viewer-card);border:1px solid var(--viewer-border);border-radius:8px;box-shadow:none}
+#extractPage .pane.right .evidence-toolbar,#extractPage .pane.right .evidence-status{background:var(--viewer-toolbar);border-bottom-color:var(--viewer-divider)}
+html[data-theme="dark"] #extractPage .pane.right{background:var(--v4-bg);--viewer-card:var(--v4-card);--viewer-border:var(--v4-border);--viewer-toolbar:var(--v4-soft);--viewer-divider:var(--v4-border);--viewer-shadow:0 8px 20px rgba(0,0,0,.22)}
+html[data-theme="dark"] #extractPage #toggleBatchList{background:var(--v4-soft);color:var(--v4-text)}
+/* Keep the original workspace sizing and scrolling. Center pages only
+   inside a track that can grow to the widest rendered PDF sheet. */
+#extractPage .pane.right .evidence-pages{width:max-content;min-width:100%}
+/* The original intermediate-width auto-height grid otherwise grows with
+   every PDF sheet. Keep this split workspace bounded like desktop. */
+@media(min-width:851px) and (max-width:1050px){
+ #extractPage main{height:calc(100vh - 345px);min-height:700px}
+}
+
+/* Recent Documents: entire native button is the existing open target. */
+#extractPage #history .seg-recent-entry{background:#EEF4F8;min-height:52px;font-weight:400;cursor:pointer}
+#extractPage #history .seg-recent-entry .seg-batch-name{min-width:0;white-space:normal;overflow-wrap:anywhere;text-overflow:clip}
+#extractPage #history .seg-recent-entry:hover{background:#E7EFF6;border-color:#b8c8d6}
+#extractPage #history .seg-recent-entry.is-selected{background:#D3E5F3;border-color:#105D8D;box-shadow:inset 3px 0 0 #105D8D}
+#extractPage #history .seg-recent-entry:focus-visible{outline:2px solid var(--v4-link,#125c98);outline-offset:-3px}
+html[data-theme="dark"] #extractPage #history .seg-recent-entry{background:var(--v4-soft);color:var(--v4-text)}
+html[data-theme="dark"] #extractPage #history .seg-recent-entry:hover{background:var(--v4-card);border-color:var(--v4-link)}
+html[data-theme="dark"] #extractPage #history .seg-recent-entry.is-selected{background:#304a5c;border-color:var(--v4-link);box-shadow:inset 3px 0 0 var(--v4-link)}
+
+/* MAPLE-CA SEG — color-only theme standardization. */
+:root {
+  --ui-primary: #377CF7;
+  --ui-button-bg: #E7EFF6;
+  --ui-button-hover: #DBE8F7;
+  --ui-button-active: #D3E5F3;
+  --ui-button-text: var(--ui-primary);
+  --v4-brand: var(--ui-primary);
+  --v4-link: var(--ui-primary);
+}
+html[data-theme="dark"] {
+  --ui-button-bg: #25394C;
+  --ui-button-hover: #304B63;
+  --ui-button-active: #375575;
+  --ui-button-text: #A9CDFF;
+  --v4-brand: var(--ui-primary);
+  --v4-link: #A9CDFF;
+}
+.app-header { background: var(--ui-primary); }
+.app-header h1 span, .app-header small { color: #FFFFFF; }
+.topnav .nav-btn { background: transparent; color: #FFFFFF; }
+.topnav .nav-btn:hover:not(.is-active) { background: rgba(255,255,255,.14); }
+.topnav .nav-btn.is-active { background: #E7EFF6; border-color: #E7EFF6; color: #377CF7; }
+/* Native actions only: document cards and text-only links keep their own styling. */
+button:not(.nav-btn,.seg-batch-entry,.item,.dialog-close,.danger-button,.batch-open,.batch-remove,.seg-fund-name,.seg-filter-fund-link,[data-data-scope]),
+.pick, .import-label, #extractPage .export-actions a {
+  background: var(--ui-button-bg); color: var(--ui-button-text);
+}
+button:not(.nav-btn,.seg-batch-entry,.item,.dialog-close,.danger-button,.batch-open,.batch-remove,.seg-fund-name,.seg-filter-fund-link,[data-data-scope]):hover:not(:disabled),
+.pick:hover, .import-label:hover, #extractPage .export-actions a:hover { background: var(--ui-button-hover); }
+button:not(.nav-btn,.seg-batch-entry,.item,.dialog-close,.danger-button,.batch-open,.batch-remove,.seg-fund-name,.seg-filter-fund-link,[data-data-scope]):active:not(:disabled) { background: var(--ui-button-active); }
+.pick, #extractPage .seg-primary-btn, #extractPage .seg-lcore-panel #downloadLcoreNow { border-color: var(--ui-button-bg); }
+#extractPage .seg-primary-btn, #extractPage .seg-lcore-panel #downloadLcoreNow,
+#extractPage .seg-results-toolbar>button.seg-primary-btn, #extractPage .seg-results-toolbar button.seg-dropdown-toggle,
+html[data-theme="dark"] #extractPage #toggleBatchList {
+  background: var(--ui-button-bg); color: var(--ui-button-text); border-color: var(--ui-button-bg);
+}
+#extractPage .seg-primary-btn:hover:not(:disabled), #extractPage .seg-lcore-panel #downloadLcoreNow:hover:not(:disabled),
+#extractPage .seg-results-toolbar>button.seg-primary-btn:hover:not(:disabled), #extractPage .seg-results-toolbar button.seg-dropdown-toggle:hover:not(:disabled) {
+  background: var(--ui-button-hover); color: var(--ui-button-text); border-color: var(--ui-button-hover);
+}
+#extractPage .seg-results-toolbar>button.seg-primary-btn:active:not(:disabled), #extractPage .seg-results-toolbar button.seg-dropdown-toggle:active:not(:disabled),
+#extractPage .seg-results-toolbar button.seg-dropdown-toggle[aria-expanded="true"],
+body:has(#neededFilterDialog[open]) #extractPage #filterNeededBtn, body:has(#filteredUploadDialog[open]) #extractPage #uploadFilteredBtn,
+#extractPage .seg-results-toolbar button.seg-dropdown-toggle[aria-expanded="true"]:hover {
+  background: var(--ui-button-active); color: var(--ui-button-text); border-color: var(--ui-button-active);
+}
+#extractPage .seg-dropdown-panel>button:not(#downloadLcoreNow):hover:not(:disabled),
+#extractPage .seg-dropdown-panel>button:not(#downloadLcoreNow):focus-visible:not(:disabled),
+#extractPage .seg-lcore-scope-list label:hover:not(:has(input:disabled)) { background: var(--ui-button-hover); color: var(--ui-button-text); }
+#extractPage .seg-lcore-scope-list input { accent-color: var(--ui-primary); }
+#extractPage .seg-pager button, #extractPage .evidence-toolbar button { background: var(--ui-button-bg); color: var(--ui-button-text); }
+#extractPage .seg-pager button:hover:not(:disabled), #extractPage .evidence-toolbar button:hover:not(:disabled) { background: var(--ui-button-hover); }
+#extractPage #history .seg-recent-entry.is-selected,
+html[data-theme="dark"] #extractPage #history .seg-recent-entry.is-selected { background: var(--ui-button-active); border-color: var(--ui-primary); box-shadow: inset 3px 0 0 var(--ui-primary); }
+.seg-batch-entry.is-active, .batch-document.selected { border-color: var(--ui-primary); box-shadow: inset 0 0 0 1px var(--ui-primary); }
+.settings-tabs button { background: var(--ui-button-bg); color: var(--ui-button-text); }
+.settings-tabs button.is-active { background: var(--ui-button-active); color: var(--ui-button-text); }
+a, .version-tag { color: var(--v4-link); }
+#neededFilterInput:focus { outline-color: var(--ui-primary); border-color: var(--ui-primary); }
+#extractPage .seg-results-toolbar>button.seg-primary-btn:focus-visible, #extractPage .seg-results-toolbar button.seg-dropdown-toggle:focus-visible,
+#extractPage .seg-lcore-scope-list input:focus-visible { outline-color: var(--ui-primary); }
+/* Preserve semantic destructive styling; legacy danger controls were blue. */
+.danger-button, .danger-button:hover { background: #FCE8E8; color: #9A2430; }
+.settings-option.danger-option { border-color: #E4A9AD; }
+.danger-option h3, .history-actions button:last-child { color: #9A2430; }
+html[data-theme="dark"] .danger-button, html[data-theme="dark"] .danger-button:hover { background: #512D39; color: #FFB6BC; }
+html[data-theme="dark"] .settings-option.danger-option { background: var(--v4-soft); border-color: #87505B; }
+html[data-theme="dark"] .danger-option h3, html[data-theme="dark"] .history-actions button:last-child { color: #FFB6BC; }
+
+
+
+
+/* Re-scan review only: use existing grouped-result styles and blue controls. */
+#rescanDialog{width:min(960px,calc(100% - 28px));max-width:960px;max-height:90vh;overflow:auto}
+#rescanDialog .rescan-content{padding:0 24px 12px;min-width:0}
+#rescanSummary{margin:0 0 12px;font-size:13px;line-height:1.55;color:var(--v4-muted,#577080)}
+#rescanDialog .rescan-counts{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:7px;margin-bottom:12px}
+#rescanDialog .rescan-counts>div{background:var(--v4-soft,#edf4fa);border:1px solid var(--v4-border,#dbe5ed);border-radius:7px;padding:8px 10px;min-width:0}
+#rescanDialog .rescan-counts small{display:block;font-size:11px;line-height:1.4;color:var(--v4-muted,#577080)}
+#rescanDialog .rescan-counts b{display:block;font-size:19px;margin-top:3px;font-variant-numeric:tabular-nums}
+#rescanDialog .rescan-toolbar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+#rescanDialog .rescan-modes{display:flex;gap:5px;flex-wrap:wrap}
+#rescanDialog .rescan-modes button{font-size:12px;padding:7px 11px}
+#rescanDialog .rescan-modes button[aria-pressed="true"]{background:var(--ui-button-active);color:var(--ui-button-text)}
+#rescanDialog .seg-pager{margin:0;min-height:26px;gap:4px}
+#rescanDialog .seg-pager button{width:25px;min-width:25px;height:25px;padding:0;border-radius:5px;font-size:16px;line-height:1;background:var(--ui-button-bg);color:var(--ui-button-text)}
+#rescanDialog .seg-pager button:hover:not(:disabled){background:var(--ui-button-hover)}
+#rescanPageLabel{font-weight:700;min-width:32px;text-align:center;font-size:11px;font-variant-numeric:tabular-nums}
+#rescanDialog #rescanComparison{max-height:46vh;overflow:auto;margin:10px 0 0;overscroll-behavior:contain}
+#rescanDialog .rescan-group{padding:0;margin:0 0 8px}
+#rescanDialog .rescan-group summary{padding:10px 12px;gap:8px}
+#rescanDialog .rescan-fund-name{flex:1;min-width:0;font-weight:750;overflow-wrap:anywhere}
+#rescanDialog .rescan-table-wrap{max-width:100%;overflow-x:auto}
+#rescanDialog .rescan-group table{min-width:580px;width:100%;table-layout:fixed}
+#rescanDialog .rescan-group th:nth-child(1){width:29%}
+#rescanDialog .rescan-group th:nth-child(2),#rescanDialog .rescan-group th:nth-child(3){width:25%}
+#rescanDialog .rescan-group th:nth-child(4){width:21%}
+#rescanDialog .rescan-group td{overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+#rescanDialog .rescan-row-note{display:block;color:var(--v4-muted,#577080);font-size:10px;margin-top:4px;line-height:1.4}
+#rescanDialog .rescan-state{font-weight:650}
+#rescanDialog .rescan-state-same{color:var(--v4-muted,#577080)}
+#rescanDialog .rescan-state-new{color:#18724e}
+#rescanDialog .rescan-state-removed{color:#ae3535}
+#rescanDialog .rescan-state-changed{color:#946012}
+#rescanDialog .rescan-state-evidence{color:var(--v4-link,#377cf7)}
+#rescanDialog .rescan-value-changed{background:#fff0cd;color:#6a460e;border-radius:3px;padding:1px 3px;font-weight:700}
+#rescanDialog .rescan-risk{margin:0 0 12px;padding:9px 11px;border:1px solid #dfb56b;border-radius:7px;background:#fff8e6;color:#69490e;font-size:12px;line-height:1.5}
+#rescanDialog .rescan-risk p{margin:0 0 6px}
+#rescanDialog .rescan-risk label{display:flex;gap:7px;align-items:flex-start;margin-top:7px}
+#rescanDialog .rescan-risk details{padding:5px 8px;background:transparent;border-color:#dfb56b}
+#rescanWarningList{max-height:100px;overflow:auto;padding-left:22px;margin:6px 0}
+#rescanDialog .dialog-actions{padding-top:10px;flex-wrap:wrap}
+html[data-theme="dark"] #rescanDialog .rescan-state-new{color:#90dfb5}
+html[data-theme="dark"] #rescanDialog .rescan-state-removed{color:#ffadad}
+html[data-theme="dark"] #rescanDialog .rescan-state-changed{color:#f5cf88}
+@media(max-width:620px){#rescanDialog .dialog-head{padding:16px 14px 10px}#rescanDialog .rescan-content{padding:0 14px 10px}#rescanDialog .rescan-counts{grid-template-columns:repeat(3,minmax(0,1fr))}#rescanDialog .rescan-group summary{flex-wrap:wrap}#rescanDialog .rescan-group .seg-small{white-space:normal}#rescanDialog .dialog-actions{padding:8px 14px 14px}}
