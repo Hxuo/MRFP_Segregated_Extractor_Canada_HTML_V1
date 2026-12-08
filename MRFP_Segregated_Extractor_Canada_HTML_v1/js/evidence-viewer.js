@@ -77,8 +77,8 @@ function showOverlay(n){
   if(isFocused)mark.classList.add('is-focused');
   mark.style.left=x+'px';mark.style.top=y+'px';mark.style.width=width+'px';mark.style.height=height+'px';
   mark.title=`${e.className||'Class/Series'} · ${e.metric}${e.estimated?' (estimated)':''} — original PDF: ${e.isMissing?'missing ('+(e.sourceText||'—')+')':(e.sourceText??e.value)}`;
-  // Outline-only overlay: keep the original PDF glyphs fully visible and black.
-  // Yellow outlines show all evidence; orange outlines identify the focused row.
+  // The CSS overlay blends with the original PDF glyphs.
+  // Gold outlines show all evidence; yellow fill identifies the focused row.
   layer.appendChild(mark);
  }
 
@@ -240,8 +240,9 @@ async function open(blob,doc){
  if(state.blob===blob&&state.pdf){
   state.doc=doc||null;state.focusKey=null;state.userNavigated=false;state.pendingFund=null;
   repaint();
-  const page=doc&&locator.initialPage(doc);
+  const token=state.token,page=doc&&locator.initialPage(doc);
   if(page)await jump(page);
+  if(token!==state.token||state.doc!==(doc||null))return;
   notice(summary());
   if(doc)ensureEvidence();
   return;
@@ -252,6 +253,7 @@ async function open(blob,doc){
  try{
   const pdfjs=await global.MRFP_PDF.ensurePdf();
   const data=new Uint8Array(await blob.arrayBuffer());
+  if(token!==state.token)return; // Selection may have changed while reading the PDF.
   // Preserve the high-resolution PDF renderer and embedded font handling.
   const task=pdfjs.getDocument({data,useSystemFonts:true,disableFontFace:false,isEvalSupported:false});
   state.loading=task;const pdf=await task.promise;
@@ -342,7 +344,7 @@ function fundSourcePage(fund,doc){
  return inRange(fund.startPage)?{page:fund.startPage,kind:'fund section start (ratio source unavailable)'}:null;
 }
 function fundNotice(choice){
- return `${choice.fundName} · ${choice.kind} · PDF page ${choice.page}. Original available evidence remains highlighted in yellow; Search focuses individual classes in orange.`;
+ return `${choice.fundName} · ${choice.kind} · PDF page ${choice.page}. Original available evidence has gold outlines; Search focuses individual classes with yellow fill.`;
 }
 async function applyFundNavigation(choice){
  if(!state.pdf||!choice||state.pendingFund!==choice||state.doc?.hash!==choice.docHash)return;
@@ -355,7 +357,7 @@ function focusFund(fund,doc){
  if(!state.blob){notice('Original PDF unavailable — selected fund displayed in results, but PDF navigation requires a stored PDF.');return Promise.resolve();}
  if(state.doc?.hash!==doc.hash)return Promise.resolve();
  state.pendingFund=null; // invalidate any prior queued request before picking this fund
- state.focusKey=null;repaint(); // Changing funds clears orange Search focus, never yellow source evidence.
+ state.focusKey=null;repaint(); // Changing funds clears yellow Search focus, never gold source evidence.
  const source=fundSourcePage(fund,doc);
  if(!source){notice(`${fund.name}: No validated source page available for this fund.`);return Promise.resolve();}
  if(state.fallbackUrl){notice(`${fund.name}: Native PDF preview is active; exact page navigation needs the PDF.js viewer.`);return Promise.resolve();}
